@@ -393,6 +393,7 @@ fn key_rules(rules: &Rules) -> Vec<(&'static str, bool)> {
         ("Ctrl+←/→/退格 按词跳转/删除（⌥）", rules.ctrl_arrows),
         ("Win(⌘)+L 锁屏", rules.win_key_lock),
         ("Win(⌘)+V 剪贴板历史", rules.win_key_clipboard),
+        ("Win(⌘)+D 显示桌面", rules.win_key_show_desktop),
         ("长按 Ctrl 2 秒呼出快捷键速览", rules.shortcuts_peek),
     ]
 }

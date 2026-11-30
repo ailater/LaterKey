@@ -21,6 +21,8 @@ pub struct Toggles {
     pub settings_hotkey: bool,
     /// 长按物理 Ctrl 2 秒呼出快捷键速览浮窗
     pub shortcuts_peek: bool,
+    /// 物理 Win+D 显示桌面
+    pub win_key_show_desktop: bool,
     /// 隐藏菜单栏图标（仅界面状态，不进规则编译；恢复入口 = Ctrl+Alt+K）
     pub hide_tray_icon: bool,
     pub dock_click_minimize: bool,
@@ -47,6 +49,7 @@ impl Default for Toggles {
             task_manager: true,
             settings_hotkey: true,
             shortcuts_peek: true,
+            win_key_show_desktop: true,
             hide_tray_icon: false,
             dock_click_minimize: true,
             finder_f2: true,
@@ -94,6 +97,7 @@ pub fn apply(base: &Config, toggles: &Toggles) -> Result<Compiled, String> {
     cfg.remap.ctrl_arrows = toggles.master && toggles.ctrl_arrows;
     cfg.remap.win_key_lock = toggles.master && toggles.win_key_lock;
     cfg.remap.win_key_clipboard = toggles.master && toggles.win_key_clipboard;
+    cfg.remap.win_key_show_desktop = toggles.master && toggles.win_key_show_desktop;
     cfg.remap.task_manager = toggles.master && toggles.task_manager;
     cfg.remap.settings_hotkey = toggles.master && toggles.settings_hotkey;
     cfg.remap.shortcuts_peek = toggles.master && toggles.shortcuts_peek;
@@ -170,6 +174,23 @@ mod tests {
         assert!(Toggles::default().task_manager);
         let compiled = apply(&Config::default(), &Toggles::default()).unwrap();
         assert!(compiled.rules.task_manager);
+    }
+
+    #[test]
+    fn win_d_toggle_gates_the_rule() {
+        assert!(Toggles::default().win_key_show_desktop);
+        let compiled = apply(&Config::default(), &Toggles::default()).unwrap();
+        assert!(compiled.rules.win_key_show_desktop);
+        let toggles = Toggles {
+            win_key_show_desktop: false,
+            ..Default::default()
+        };
+        assert!(
+            !apply(&Config::default(), &toggles)
+                .unwrap()
+                .rules
+                .win_key_show_desktop
+        );
     }
 
     #[test]

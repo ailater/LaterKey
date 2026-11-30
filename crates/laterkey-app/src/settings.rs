@@ -554,6 +554,12 @@ fn keys_section(ui: &mut egui::Ui, t: &mut Toggles, changed: &mut bool) {
             );
             *changed |= row(
                 ui,
+                "Win+D 显示桌面",
+                "再按一次恢复窗口（同 Windows 习惯；终端里 Win+D 不再是 EOF）",
+                &mut t.win_key_show_desktop,
+            );
+            *changed |= row(
+                ui,
                 "任务管理器",
                 "Ctrl+Alt+Del 或 Ctrl+Esc 呼出强制退出",
                 &mut t.task_manager,

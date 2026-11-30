@@ -456,6 +456,18 @@ fn handle(shared: &Shared, job: Job) {
             super::terminal::open_terminal_here(open);
             info("访达里 Ctrl+/：打开终端");
         }
+        Job::Action(laterkey_core::Action::ShowDesktop) => {
+            // 物理 Win+D 显示桌面（Windows 习惯）。显示桌面是调度中心（Dock
+            // 进程）负责的系统热键，不认用户态合成的 CGEvent（边界结论见
+            // post.rs），走 System Events 特权注入 F11；速览浮窗点系统组条目
+            // 同款机制。trigger_chord_system 是 fire-and-forget（osascript
+            // 在独立线程，结果不回传），成功与否看桌面是否真的显示。
+            post::trigger_chord_system(Chord {
+                keycode: keys::F11,
+                flags: 0,
+            });
+            info("已提交显示桌面（Win+D）");
+        }
         Job::Action(laterkey_core::Action::TaskManager) => {
             // 任务管理器 = macOS 强制退出窗口（⌘⌥Esc）。这个 WindowServer 热键
             // 不认用户态合成的 CGEvent——真机实测：完整修饰键手势序列（含

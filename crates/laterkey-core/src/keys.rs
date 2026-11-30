@@ -6,6 +6,7 @@
 
 pub const A: i64 = 0x00;
 pub const C: i64 = 0x08;
+pub const D: i64 = 0x02;
 pub const L: i64 = 0x25;
 pub const Q: i64 = 0x0C;
 pub const R: i64 = 0x0F;
@@ -28,6 +29,7 @@ pub const RIGHT_CONTROL: i64 = 0x3E;
 
 pub const F2: i64 = 0x78;
 pub const F5: i64 = 0x60;
+pub const F11: i64 = 0x67;
 
 pub const LEFT: i64 = 0x7B;
 pub const RIGHT: i64 = 0x7C;

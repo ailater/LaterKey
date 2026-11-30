@@ -5,7 +5,7 @@
 
 use crate::flags::{self, ALTERNATE, ANY_MODIFIER, COMMAND, CONTROL, L_ALT};
 use crate::keys::{
-    self, DELETE, ESCAPE, K, L, LEFT, RIGHT, RIGHT_COMMAND, RIGHT_CONTROL, SLASH, SPACE, TAB, V,
+    self, D, DELETE, ESCAPE, K, L, LEFT, RIGHT, RIGHT_COMMAND, RIGHT_CONTROL, SLASH, SPACE, TAB, V,
 };
 
 /// 事件类型。修饰键没有 KeyDown/KeyUp，只有 FlagsChanged。
@@ -92,6 +92,8 @@ pub enum Action {
     LockScreen,
     /// 呼出 macOS 强制退出窗口（任务管理器对应物）
     TaskManager,
+    /// 显示桌面（物理 Win+D，对应 Windows 习惯）
+    ShowDesktop,
     /// 全局快捷键唤出设置面板
     OpenSettings,
     /// 访达里 Ctrl+/：在当前文件夹打开配置的终端
@@ -164,6 +166,8 @@ pub struct Rules {
     pub win_key_lock: bool,
     /// Win(⌘) + V 剪贴板历史
     pub win_key_clipboard: bool,
+    /// Win(⌘) + D 显示桌面
+    pub win_key_show_desktop: bool,
     /// 任务管理器：物理 Ctrl+Alt+Del(退格) 或物理 Ctrl+Esc 呼出强制退出
     pub task_manager: bool,
     /// 全局快捷键：物理 Ctrl+Alt+K 唤出设置面板（隐藏托盘图标后的恢复入口）
@@ -187,6 +191,7 @@ impl Default for Rules {
             win_key_lock: true,
             // Win+V 弹剪贴板历史面板；⌘V（Ctrl+V 改写来的）不受影响
             win_key_clipboard: true,
+            win_key_show_desktop: true,
             task_manager: true,
             settings_hotkey: true,
             shortcuts_peek: true,
@@ -415,6 +420,7 @@ impl Remapper {
             let action = match ev.keycode {
                 V if self.rules.win_key_clipboard => Some(Action::ClipboardHistory),
                 L if self.rules.win_key_lock => Some(Action::LockScreen),
+                D if self.rules.win_key_show_desktop => Some(Action::ShowDesktop),
                 _ => None,
             };
             if let Some(action) = action {
@@ -1339,6 +1345,40 @@ mod tests {
         });
         assert_eq!(
             r.on_input(Input::key_down(L, CMD_L), &plain()),
+            Decision::Keep
+        );
+    }
+
+    #[test]
+    fn win_d_shows_desktop() {
+        let mut r = Remapper::new(Rules::default());
+        let env = plain();
+        assert_eq!(
+            r.on_input(Input::key_down(keys::D, CMD_L), &env),
+            Decision::Action(Action::ShowDesktop)
+        );
+        assert_eq!(
+            r.on_input(Input::key_up(keys::D, CMD_L), &env),
+            Decision::Consume
+        );
+    }
+
+    #[test]
+    fn win_d_requires_bare_cmd_and_can_be_disabled() {
+        let env = plain();
+        // 多按 Shift 不触发（同 Win+L 的精确匹配口径）
+        let mut r = Remapper::new(Rules::default());
+        assert_eq!(
+            r.on_input(Input::key_down(keys::D, SHIFT_DOWN | CMD_L), &env),
+            Decision::Keep
+        );
+        // 规则关了：Win+D 走普通改写链路，不被拦截
+        let mut r = Remapper::new(Rules {
+            win_key_show_desktop: false,
+            ..Default::default()
+        });
+        assert_eq!(
+            r.on_input(Input::key_down(keys::D, CMD_L), &env),
             Decision::Keep
         );
     }

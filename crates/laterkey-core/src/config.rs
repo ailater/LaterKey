@@ -19,6 +19,7 @@ alt_tab = true                # 左 Alt+Tab 切换应用
 ctrl_arrows = true            # Ctrl+←/→/退格 按词跳转/删除（⌥）
 win_key_lock = true           # Win(⌘)+L 锁屏
 win_key_clipboard = true      # Win(⌘)+V 剪贴板历史面板：搜索历史、选中贴回
+win_key_show_desktop = true   # Win(⌘)+D 显示桌面（同 Windows 习惯）
 task_manager = true           # Ctrl+Alt+Del 或 Ctrl+Esc 呼出强制退出窗口
 settings_hotkey = true          # Ctrl+Alt+K 全局唤出设置面板
 shortcuts_peek = true         # 长按物理 Ctrl 2 秒呼出快捷键速览浮窗
@@ -109,6 +110,7 @@ pub struct RemapConfig {
     pub ctrl_arrows: bool,
     pub win_key_lock: bool,
     pub win_key_clipboard: bool,
+    pub win_key_show_desktop: bool,
     pub task_manager: bool,
     pub settings_hotkey: bool,
     pub shortcuts_peek: bool,
@@ -126,6 +128,7 @@ impl Default for RemapConfig {
             win_key_lock: true,
             // Win+V 剪贴板历史面板默认开；只拦裸 Win+V，⌘V 粘贴不受影响
             win_key_clipboard: true,
+            win_key_show_desktop: true,
             task_manager: true,
             settings_hotkey: true,
             // 长按 Ctrl 速览默认开；CheatSheet 式手势，期间无其他按键才触发
@@ -369,6 +372,7 @@ pub fn compile(cfg: &Config) -> Result<Compiled, String> {
             ctrl_arrows: cfg.remap.ctrl_arrows,
             win_key_lock: cfg.remap.win_key_lock,
             win_key_clipboard: cfg.remap.win_key_clipboard,
+            win_key_show_desktop: cfg.remap.win_key_show_desktop,
             task_manager: cfg.remap.task_manager,
             settings_hotkey: cfg.remap.settings_hotkey,
             shortcuts_peek: cfg.remap.shortcuts_peek,
