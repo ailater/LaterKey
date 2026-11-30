@@ -8,6 +8,8 @@ mod access;
 #[cfg(target_os = "macos")]
 mod cf;
 #[cfg(target_os = "macos")]
+mod clipboard_store;
+#[cfg(target_os = "macos")]
 mod dock;
 #[cfg(target_os = "macos")]
 mod ffi;

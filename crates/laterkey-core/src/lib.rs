@@ -2,7 +2,7 @@
 //!
 //! 不依赖任何系统 API，禁止 unsafe。平台层把事件读成 [`Input`] 交给
 //! [`Remapper`]，拿回一个 [`Decision`] 去执行。剪贴板历史的
-//! 数据结构在 [`clipboard`]，文件读写由 app 侧负责。
+//! 数据结构在 [`clipboard`]，落盘由平台层的 store 负责。
 
 #![forbid(unsafe_code)]
 

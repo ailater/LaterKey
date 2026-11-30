@@ -1,8 +1,8 @@
 //! 剪贴板历史：纯逻辑的环形缓冲与去重。
 //!
 //! 时间由调用方以毫秒时间戳传入，本模块不取系统时间，保证纯逻辑可测。
-//! 历史仅存内存，退出即清；落盘存储是 ROADMAP P2 的待办项——serde 形状
-//! 已备好（JSON 往返有测试），将来落盘直接用。
+//! 落盘由平台层的 store 负责（图片按条目 id 存独立文件，盘上的 JSON 只存
+//! 引用），启动时经 [`History::restore`] 重建历史。
 
 use serde::{Deserialize, Serialize};
 
@@ -66,6 +66,25 @@ impl History {
             next_id: 1,
             entries: Vec::new(),
         }
+    }
+
+    /// 从落盘数据重建历史（启动时由平台层的 store 调用）。
+    ///
+    /// 条目按给定顺序原样收下（约定从新到旧）。两个防御：条目数超上限截断；
+    /// `next_id` 至少取「最大条目 id + 1」，手改过的文件也不至于让新条目撞 id。
+    pub fn restore(next_id: u64, entries: Vec<ClipboardEntry>) -> Self {
+        let mut entries = entries;
+        entries.truncate(MAX_ENTRIES);
+        let max_id = entries.iter().map(|e| e.id).max().unwrap_or(0);
+        Self {
+            next_id: next_id.max(max_id.saturating_add(1)).max(1),
+            entries,
+        }
+    }
+
+    /// 下一个要分配的 id（落盘时随条目一起存，重启后接着分配）。
+    pub fn next_id(&self) -> u64 {
+        self.next_id
     }
 
     /// 记录一次新拷贝，返回条目 id。
@@ -297,6 +316,23 @@ mod tests {
         let id = back.record("new", 5000, "com.e").unwrap();
         assert!(back.get(id).is_some());
         assert_eq!(back.len(), 5);
+    }
+
+    #[test]
+    fn restore_sanitizes_next_id_and_cap() {
+        let mut h = History::new();
+        for i in 0..(MAX_ENTRIES + 5) as u64 {
+            h.record(format!("t{i}"), i, "com.x");
+        }
+        let snapshot = h.entries().to_vec();
+
+        // next_id 偏小（手改过的文件）：按最大条目 id 顶上去，新条目不撞 id
+        let mut back = History::restore(1, snapshot.clone());
+        let id = back.record("new", 99_000, "com.x").unwrap();
+        assert!(back.get(id).is_some() && !snapshot.iter().any(|e| e.id == id));
+
+        // 条目超上限：截断到 MAX_ENTRIES
+        assert_eq!(History::restore(0, snapshot).len(), MAX_ENTRIES);
     }
 
     #[test]

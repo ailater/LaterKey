@@ -14,6 +14,7 @@ use laterkey_core::{
 };
 
 use super::access;
+use super::clipboard_store::Store;
 use super::dock;
 use super::focus;
 use super::lock;
@@ -29,6 +30,9 @@ const TILE_INTERVAL: Duration = Duration::from_secs(2);
 const PASTE_ACTIVATE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// 长按 Ctrl 呼出快捷键速览的按住时长（2026-11-26 用户定：3 秒等太久）。
 const PEEK_HOLD_MS: u64 = 2000;
+/// 剪贴板历史落盘的防抖间隔：改动后最多等这么久写盘，连续拷贝不逐条刷盘；
+/// 退出时（含被杀前的正常收尾）兜底再写一次，最多丢最后一瞬的改动。
+const SAVE_DEBOUNCE: Duration = Duration::from_secs(2);
 
 pub struct Worker {
     shared: Arc<Shared>,
@@ -108,8 +112,14 @@ fn worker_loop(
     // 规则的本地副本：worker 是唯一写方，采集判断不必再过共享锁。
     // 初值来自 Worker::start 的参数（updates 通道没有初始更新可收）
     let mut cur_rules = rules;
-    // 剪贴板历史 worker 独有（单线程写免锁），变了才把快照发布给界面
-    let mut history = History::new();
+    // 剪贴板历史 worker 独有（单线程写免锁），变了才把快照发布给界面。
+    // 启动时从磁盘恢复上次的历史（目录解析不了就退化为纯内存）。
+    let store = Store::default_dir();
+    let mut history = store.as_ref().map_or_else(History::new, |s| s.load());
+    shared.set_history(history.entries().to_vec());
+    // 有改动还没落盘的标记：2 秒防抖写一次，退出前兜底再写
+    let mut dirty = false;
+    let mut last_save = Instant::now();
     // 板上内容的版本号：变了才去取内容
     let mut last_change: u64 = 0;
     // 进行中的贴回：等前台切回目标应用（每轮循环推进一步，不阻塞整轮）
@@ -138,7 +148,13 @@ fn worker_loop(
             match cmd {
                 PanelCommand::Clear => {
                     history = History::new();
+                    // 图片文件当场清：Clear 归零 next_id，新条目会从小 id 重新
+                    // 分配，不删的话「写一次」语义会让新图读到旧图文件的内容
+                    if let Some(store) = &store {
+                        store.clear_images();
+                    }
                     shared.set_history(Vec::new());
+                    dirty = true;
                     info("已清空剪贴板历史");
                 }
                 PanelCommand::Paste(entry) => begin_paste_back(&shared, &mut paste, entry),
@@ -158,6 +174,7 @@ fn worker_loop(
                     // 贴回即置顶；写回的文本会被再次采到，与顶部相同而去重，不成环
                     history.touch(p.entry.id, now_ms());
                     shared.set_history(history.entries().to_vec());
+                    dirty = true;
                     info("已贴回一条剪贴板历史");
                 } else {
                     info("贴回失败：合成 ⌘V 不成功");
@@ -212,9 +229,20 @@ fn worker_loop(
         // 剪贴板采集：规则开着且安全输入没开才采。停采期间只同步版本号——
         // 恢复时不回头采暂停期间拷的东西（那段可能有没带 Concealed 标记的密码）
         if capture_enabled(cur_rules.win_key_clipboard, secure) {
-            capture_clipboard(&shared, &mut history, &mut last_change);
+            if capture_clipboard(&shared, &mut history, &mut last_change) {
+                dirty = true;
+            }
         } else {
             last_change = pasteboard::change_count();
+        }
+
+        // 历史落盘：防抖间隔到了且有改动才写（写失败只记日志，下一轮照旧）
+        if dirty && last_save.elapsed() >= SAVE_DEBOUNCE {
+            if let Some(store) = &store {
+                store.save(&history);
+            }
+            dirty = false;
+            last_save = Instant::now();
         }
 
         if last_tiles.elapsed() >= TILE_INTERVAL {
@@ -223,6 +251,14 @@ fn worker_loop(
 
         if let Some(ready) = ready.take() {
             let _ = ready.send(());
+        }
+    }
+
+    // 收尾：退出前把防抖期内没落盘的改动写掉（Worker::drop 先置 stop 再 join，
+    // 这里是所有正常退出路径的必经之处）
+    if dirty {
+        if let Some(store) = &store {
+            store.save(&history);
         }
     }
 }
@@ -283,10 +319,11 @@ fn step_peek(shared: &Shared, triggered: &mut bool, enabled: bool, secure: bool,
 
 /// 采集一次剪贴板：changeCount 变了才取内容，入库后发布快照给界面。
 /// 文本与图片各自入库；带禁采标记、空白、文件引用都不采。
-fn capture_clipboard(shared: &Shared, history: &mut History, last_change: &mut u64) {
+/// 返回是否真的入库了新东西（据此标记待落盘）。
+fn capture_clipboard(shared: &Shared, history: &mut History, last_change: &mut u64) -> bool {
     let change = pasteboard::change_count();
     if change == *last_change {
-        return;
+        return false;
     }
     *last_change = change;
     let content = match pasteboard::read() {
@@ -300,11 +337,12 @@ fn capture_clipboard(shared: &Shared, history: &mut History, last_change: &mut u
                     shared,
                     format!("剪贴板采到一条文本，历史 {} 条", history.len()),
                 );
+                return true;
             }
-            return;
+            return false;
         }
         Some(pasteboard::ClipContent::Image { bytes, format }) => (bytes, format),
-        _ => return,
+        _ => return false,
     };
     let (bytes, format) = content;
     let label = describe_image(&bytes);
@@ -317,7 +355,9 @@ fn capture_clipboard(shared: &Shared, history: &mut History, last_change: &mut u
             shared,
             format!("剪贴板采到一张图片，历史 {} 条", history.len()),
         );
+        return true;
     }
+    false
 }
 
 /// 拷贝来源应用 = 拷贝发生时刻的真实前台（现查，比 50ms 前的快照准；
