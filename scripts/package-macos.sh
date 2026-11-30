@@ -100,42 +100,16 @@ install_agent() {
         rm -rf "/Applications/$APP_NAME.app"
     fi
     cp -R "$BUNDLE" "/Applications/$APP_NAME.app"
-    mkdir -p ~/Library/LaunchAgents ~/Library/Logs/laterkey
-    cat > ~/Library/LaunchAgents/io.github.crazykun.laterkey.plist <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>io.github.crazykun.laterkey</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/Applications/$APP_NAME.app/Contents/MacOS/laterkey</string>
-        <string>run</string>
-        <string>--forever</string>
-    </array>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>KeepAlive</key>
-    <dict>
-        <key>SuccessfulExit</key>
-        <false/>
-    </dict>
-    <key>ThrottleInterval</key>
-    <integer>5</integer>
-    <key>StandardOutPath</key>
-    <string>$HOME/Library/Logs/laterkey/stdout.log</string>
-    <key>StandardErrorPath</key>
-    <string>$HOME/Library/Logs/laterkey/stderr.log</string>
-    <key>ProcessType</key>
-    <string>Interactive</string>
-</dict>
-</plist>
-EOF
-    launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/io.github.crazykun.laterkey.plist 2>/dev/null || \
-        launchctl bootout "gui/$(id -u)" io.github.crazykun.laterkey 2>/dev/null && \
-        launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/io.github.crazykun.laterkey.plist
-    echo "已安装 /Applications/$APP_NAME.app 并注册 LaunchAgent"
+    mkdir -p ~/Library/Logs/laterkey
+    # LaunchAgent 一律由 `laterkey install` 写（单一事实来源 = daemon.rs 的
+    # 托盘模式裸启动）。本脚本曾自带 run --forever 旧模板，每次部署都把
+    # plist 打回 CLI 模式（无托盘/面板/剪贴板/速览），2026-11-30 才发现。
+    if /Applications/$APP_NAME.app/Contents/MacOS/laterkey install >/dev/null; then
+        echo "已安装 /Applications/$APP_NAME.app 并注册 LaunchAgent"
+    else
+        echo "已安装 /Applications/$APP_NAME.app，但 LaunchAgent 注册失败（手动运行 laterkey install）" >&2
+        exit 1
+    fi
 }
 
 BIN=$(build | tail -1)
