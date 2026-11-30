@@ -70,6 +70,10 @@ assemble() { # $1=二进制路径
         sign_args=(--force --timestamp=none -s "$LATERKEY_SIGN_IDENTITY")
         [[ -n ${LATERKEY_SIGN_KEYCHAIN:-} ]] && sign_args+=(--keychain "$LATERKEY_SIGN_KEYCHAIN")
     else
+        # adhoc 签名的进程身份随构建变化，会丢掉辅助功能授权（2026-11-30 本机
+        # 踩过：装完启动即报无权限）。本机部署务必 LATERKEY_SIGN_IDENTITY=LaterKey。
+        echo "警告：未设 LATERKEY_SIGN_IDENTITY，用 adhoc 签名——覆盖已授权的" >&2
+        echo "/Applications 安装位会让辅助功能授权失效，装完启动即退。" >&2
         sign_args=(--force -s -)
     fi
     codesign "${sign_args[@]}" "$BUNDLE/Contents/MacOS/laterkey"

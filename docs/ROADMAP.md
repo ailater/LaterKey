@@ -16,9 +16,17 @@
 - [ ] **口径选择跨会话记忆**：速览顶部「物理键 / Mac 原生」切换目前每次打开回到物理键口径。
 - [ ] **系统快捷键覆盖面**：只列内置表（symbolichotkeys）认识的 id，未知 id 不显示（宁缺勿错）。
 
-> 部署注意（2026-11-25 实测）：`package-macos.sh --install` 的 bootout 可能把旧实例变成**孤儿进程**
-> （launchd 不再管理但进程存活，仍持有实例锁）→ 新实例启动即干净退出、`KeepAlive SuccessfulExit=false`
-> 不重启，表现为「装完没生效」。处理：`kill` 孤儿进程 + `launchctl kickstart -k gui/$(id -u)/io.github.crazykun.laterkey`。
+> 部署注意（本机实测）：
+> ① `package-macos.sh --install` 的 bootout 可能把旧实例变成**孤儿进程**（launchd 不再管理但进程
+> 存活，仍持有实例锁）→ 新实例启动即干净退出、`KeepAlive SuccessfulExit=false` 不重启，表现为
+> 「装完没生效」。处理：`kill` 孤儿 + `launchctl kickstart -k gui/$(id -u)/io.github.crazykun.laterkey`。
+> ②（2026-11-30）本机打包**必须带 `LATERKEY_SIGN_IDENTITY=LaterKey`**：不设则 adhoc 签名，覆盖
+> /Applications 后辅助功能授权（绑定证书身份）失效，启动即退。CI 走 secrets 无此问题。
+> ③（2026-11-30）launchd job 存活期间替换 app 二进制后，后续 spawn 会一直 EX_CONFIG 失败，
+> `kickstart -k` 无效，必须**完整 bootout + bootstrap** 才能恢复。
+> ④（2026-11-30）本机 LaunchAgent 曾是最早期 `run --forever` 格式（CLI 模式：核心改键正常，但
+> 托盘/面板/速览/剪贴板全不在），升级不会重写已存在的 plist——用 `laterkey install` 重写为
+> 托盘模式裸启动。
 
 ## P2 · 剪贴板历史（Win+V）
 
