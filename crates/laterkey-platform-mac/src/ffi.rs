@@ -93,7 +93,6 @@ extern "C" {
     pub fn CGEventPost(tap: u32, event: CGEventRef);
     pub fn CGEventSourceCreate(state_id: i32) -> CGEventSourceRef;
     pub fn CGEventSourceSetLocalEventsSuppressionInterval(source: CGEventSourceRef, seconds: f64);
-    #[cfg(test)]
     pub fn CGEventSourceFlagsState(state_id: i32) -> u64;
     pub fn CGPreflightListenEventAccess() -> bool;
     pub fn CGPreflightPostEventAccess() -> bool;

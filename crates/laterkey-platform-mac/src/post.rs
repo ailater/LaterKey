@@ -64,6 +64,7 @@ fn chord_impl(keycode: i64, flags: u64) -> bool {
 /// osascript 要花上百毫秒，放独立线程，不卡点击回调所在的 UI 帧。
 pub fn trigger_chord_system(chord: Chord) -> bool {
     std::thread::spawn(move || {
+        wait_modifiers_released();
         let mut mods = String::new();
         if chord.flags & laterkey_core::flags::SHIFT != 0 {
             mods.push_str("shift down, ");
@@ -95,6 +96,34 @@ pub fn trigger_chord_system(chord: Chord) -> bool {
             .status();
     });
     true
+}
+
+/// 注入系统热键前等物理修饰键全部松开。
+///
+/// 动作链路里注入发生在按下的瞬间，osascript 起子进程又要一两百毫秒——那
+/// 会儿用户的手指多半还按着触发键（比如 Ctrl+Alt+A 的 ⌃⌥）。合成 ⇧⌘4 叠上
+/// 物理 ⌃⌥，系统热键精确匹配就落空了（真机实测「按很多次才生效一次」）。
+/// 速览浮窗点系统组条目时修饰键本来就没按，首轮轮询即出。
+fn wait_modifiers_released() {
+    wait_until(
+        1500,
+        || unsafe { CGEventSourceFlagsState(SOURCE_STATE_HID) } & laterkey_core::flags::ANY_MODIFIER == 0,
+    );
+}
+
+/// 每 20ms 轮询一次 pred，成立即返回 true；超过 timeout_ms 放行返回 false
+/// （宁可不完美也不无限等）。
+fn wait_until(timeout_ms: u64, pred: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        if pred() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// 投递一组合成按键（按下 + 松开）。返回是否投递成功。
@@ -153,5 +182,30 @@ mod tests {
             assert_eq!(CGEventGetIntegerValueField(ev, FIELD_USER_DATA), OWN_TAG);
             CFRelease(ev);
         }
+    }
+
+    #[test]
+    fn wait_until_polls_until_pred_holds() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // 立即成立：不等待
+        let start = std::time::Instant::now();
+        assert!(wait_until(1000, || true));
+        assert!(start.elapsed() < std::time::Duration::from_millis(50));
+
+        // 第 3 次轮询才成立：等到位即回
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        assert!(wait_until(1000, move || c.fetch_add(1, Ordering::Relaxed) >= 2));
+
+        // 永不成立：超时放行返回 false（用短超时验证，不拖测试）
+        let start = std::time::Instant::now();
+        assert!(!wait_until(80, || false));
+        assert!(
+            start.elapsed() >= std::time::Duration::from_millis(80),
+            "应等满超时"
+        );
+        assert!(start.elapsed() < std::time::Duration::from_millis(2000));
     }
 }
