@@ -394,6 +394,7 @@ fn key_rules(rules: &Rules) -> Vec<(&'static str, bool)> {
         ("Win(⌘)+L 锁屏", rules.win_key_lock),
         ("Win(⌘)+V 剪贴板历史", rules.win_key_clipboard),
         ("Win(⌘)+D 显示桌面", rules.win_key_show_desktop),
+        ("Ctrl+Alt+A 系统截图", rules.screenshot),
         ("长按 Ctrl 2 秒呼出快捷键速览", rules.shortcuts_peek),
     ]
 }

@@ -566,6 +566,12 @@ fn keys_section(ui: &mut egui::Ui, t: &mut Toggles, changed: &mut bool) {
             );
             *changed |= row(
                 ui,
+                "Ctrl+Alt+A 截图",
+                "调起系统选区截图（同 ⇧⌘4，QQ 截图习惯）",
+                &mut t.screenshot,
+            );
+            *changed |= row(
+                ui,
                 "全局唤出设置面板",
                 "Ctrl+Alt+K 随时打开本面板（隐藏菜单栏图标后的恢复入口）",
                 &mut t.settings_hotkey,

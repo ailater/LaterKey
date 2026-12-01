@@ -23,6 +23,8 @@ pub struct Toggles {
     pub shortcuts_peek: bool,
     /// 物理 Win+D 显示桌面
     pub win_key_show_desktop: bool,
+    /// 物理 Ctrl+Alt+A 系统截图
+    pub screenshot: bool,
     /// 隐藏菜单栏图标（仅界面状态，不进规则编译；恢复入口 = Ctrl+Alt+K）
     pub hide_tray_icon: bool,
     pub dock_click_minimize: bool,
@@ -50,6 +52,7 @@ impl Default for Toggles {
             settings_hotkey: true,
             shortcuts_peek: true,
             win_key_show_desktop: true,
+            screenshot: true,
             hide_tray_icon: false,
             dock_click_minimize: true,
             finder_f2: true,
@@ -98,6 +101,7 @@ pub fn apply(base: &Config, toggles: &Toggles) -> Result<Compiled, String> {
     cfg.remap.win_key_lock = toggles.master && toggles.win_key_lock;
     cfg.remap.win_key_clipboard = toggles.master && toggles.win_key_clipboard;
     cfg.remap.win_key_show_desktop = toggles.master && toggles.win_key_show_desktop;
+    cfg.remap.screenshot = toggles.master && toggles.screenshot;
     cfg.remap.task_manager = toggles.master && toggles.task_manager;
     cfg.remap.settings_hotkey = toggles.master && toggles.settings_hotkey;
     cfg.remap.shortcuts_peek = toggles.master && toggles.shortcuts_peek;
@@ -190,6 +194,23 @@ mod tests {
                 .unwrap()
                 .rules
                 .win_key_show_desktop
+        );
+    }
+
+    #[test]
+    fn screenshot_toggle_gates_the_rule() {
+        assert!(Toggles::default().screenshot);
+        let compiled = apply(&Config::default(), &Toggles::default()).unwrap();
+        assert!(compiled.rules.screenshot);
+        let toggles = Toggles {
+            screenshot: false,
+            ..Default::default()
+        };
+        assert!(
+            !apply(&Config::default(), &toggles)
+                .unwrap()
+                .rules
+                .screenshot
         );
     }
 

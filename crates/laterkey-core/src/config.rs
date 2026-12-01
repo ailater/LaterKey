@@ -21,6 +21,7 @@ win_key_lock = true           # Win(⌘)+L 锁屏
 win_key_clipboard = true      # Win(⌘)+V 剪贴板历史面板：搜索历史、选中贴回
 win_key_show_desktop = true   # Win(⌘)+D 显示桌面（同 Windows 习惯）
 task_manager = true           # Ctrl+Alt+Del 或 Ctrl+Esc 呼出强制退出窗口
+screenshot = true             # Ctrl+Alt+A 调起系统选区截图（同 ⇧⌘4，QQ 截图习惯）
 settings_hotkey = true          # Ctrl+Alt+K 全局唤出设置面板
 shortcuts_peek = true         # 长按物理 Ctrl 2 秒呼出快捷键速览浮窗
 finder_open_terminal = true   # 访达里 Ctrl+/ 在当前文件夹打开终端
@@ -112,6 +113,7 @@ pub struct RemapConfig {
     pub win_key_clipboard: bool,
     pub win_key_show_desktop: bool,
     pub task_manager: bool,
+    pub screenshot: bool,
     pub settings_hotkey: bool,
     pub shortcuts_peek: bool,
     pub finder_open_terminal: bool,
@@ -130,6 +132,7 @@ impl Default for RemapConfig {
             win_key_clipboard: true,
             win_key_show_desktop: true,
             task_manager: true,
+            screenshot: true,
             settings_hotkey: true,
             // 长按 Ctrl 速览默认开；CheatSheet 式手势，期间无其他按键才触发
             shortcuts_peek: true,
@@ -374,6 +377,7 @@ pub fn compile(cfg: &Config) -> Result<Compiled, String> {
             win_key_clipboard: cfg.remap.win_key_clipboard,
             win_key_show_desktop: cfg.remap.win_key_show_desktop,
             task_manager: cfg.remap.task_manager,
+            screenshot: cfg.remap.screenshot,
             settings_hotkey: cfg.remap.settings_hotkey,
             shortcuts_peek: cfg.remap.shortcuts_peek,
             finder_terminal: cfg.remap.finder_open_terminal,

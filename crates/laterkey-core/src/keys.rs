@@ -11,6 +11,8 @@ pub const L: i64 = 0x25;
 pub const Q: i64 = 0x0C;
 pub const R: i64 = 0x0F;
 pub const V: i64 = 0x09;
+/// 「4」键（kVK_ANSI_4 = 0x15）：⇧⌘4 选区截图注入用
+pub const FOUR: i64 = 0x15;
 
 pub const RETURN: i64 = 0x24;
 pub const TAB: i64 = 0x30;

@@ -469,6 +469,7 @@ fn set_field(t: &mut Toggles, field: &str, value: bool) {
         "win_key_clipboard" => t.win_key_clipboard = value,
         "win_key_show_desktop" => t.win_key_show_desktop = value,
         "task_manager" => t.task_manager = value,
+        "screenshot" => t.screenshot = value,
         "settings_hotkey" => t.settings_hotkey = value,
         "shortcuts_peek" => t.shortcuts_peek = value,
         "dock_click_minimize" => t.dock_click_minimize = value,

@@ -5,7 +5,8 @@
 
 use crate::flags::{self, ALTERNATE, ANY_MODIFIER, COMMAND, CONTROL, L_ALT};
 use crate::keys::{
-    self, D, DELETE, ESCAPE, K, L, LEFT, RIGHT, RIGHT_COMMAND, RIGHT_CONTROL, SLASH, SPACE, TAB, V,
+    self, A, D, DELETE, ESCAPE, K, L, LEFT, RIGHT, RIGHT_COMMAND, RIGHT_CONTROL, SLASH, SPACE, TAB,
+    V,
 };
 
 /// 事件类型。修饰键没有 KeyDown/KeyUp，只有 FlagsChanged。
@@ -94,6 +95,8 @@ pub enum Action {
     TaskManager,
     /// 显示桌面（物理 Win+D，对应 Windows 习惯）
     ShowDesktop,
+    /// 系统截图（物理 Ctrl+Alt+A，对应 QQ 截图习惯）
+    Screenshot,
     /// 全局快捷键唤出设置面板
     OpenSettings,
     /// 访达里 Ctrl+/：在当前文件夹打开配置的终端
@@ -170,6 +173,8 @@ pub struct Rules {
     pub win_key_show_desktop: bool,
     /// 任务管理器：物理 Ctrl+Alt+Del(退格) 或物理 Ctrl+Esc 呼出强制退出
     pub task_manager: bool,
+    /// 系统截图：物理 Ctrl+Alt+A 调起系统选区截图（⇧⌘4）
+    pub screenshot: bool,
     /// 全局快捷键：物理 Ctrl+Alt+K 唤出设置面板（隐藏托盘图标后的恢复入口）
     pub settings_hotkey: bool,
     /// 快捷键速览：长按物理 Ctrl 2 秒呼出浮窗
@@ -193,6 +198,7 @@ impl Default for Rules {
             win_key_clipboard: true,
             win_key_show_desktop: true,
             task_manager: true,
+            screenshot: true,
             settings_hotkey: true,
             shortcuts_peek: true,
             finder_terminal: true,
@@ -439,6 +445,7 @@ impl Remapper {
                 let action = match ev.keycode {
                     DELETE if self.rules.task_manager => Some(Action::TaskManager),
                     K if self.rules.settings_hotkey => Some(Action::OpenSettings),
+                    A if self.rules.screenshot => Some(Action::Screenshot),
                     _ => None,
                 };
                 if let Some(action) = action {
@@ -1379,6 +1386,42 @@ mod tests {
         });
         assert_eq!(
             r.on_input(Input::key_down(keys::D, CMD_L), &env),
+            Decision::Keep
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_a_screenshots_with_exact_modifiers() {
+        let mut r = Remapper::new(Rules::default());
+        let env = plain();
+        assert_eq!(
+            r.on_input(Input::key_down(A, CTL_DOWN | ALT_DOWN), &env),
+            Decision::Action(Action::Screenshot)
+        );
+        assert_eq!(
+            r.on_input(Input::key_up(A, CTL_DOWN | ALT_DOWN), &env),
+            Decision::Consume
+        );
+        // 精确匹配：多按 Shift 不触发；单 Ctrl+A（全选）也不触发
+        assert_eq!(
+            r.on_input(Input::key_down(A, CTL_DOWN | ALT_DOWN | SHIFT_DOWN), &env),
+            Decision::Keep
+        );
+        assert_eq!(
+            r.on_input(Input::key_down(A, CTL_DOWN), &env),
+            Decision::Keep
+        );
+    }
+
+    #[test]
+    fn ctrl_alt_a_screenshot_can_be_disabled() {
+        let mut r = Remapper::new(Rules {
+            screenshot: false,
+            ..Default::default()
+        });
+        // 关掉后走普通改写链路（→ ⌘⌥A 或 ⌃⌥A，由互换开关决定），不被拦截
+        assert_eq!(
+            r.on_input(Input::key_down(A, CTL_DOWN | ALT_DOWN), &plain()),
             Decision::Keep
         );
     }

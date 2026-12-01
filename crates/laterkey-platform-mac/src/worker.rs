@@ -468,6 +468,16 @@ fn handle(shared: &Shared, job: Job) {
             });
             info("已提交显示桌面（Win+D）");
         }
+        Job::Action(laterkey_core::Action::Screenshot) => {
+            // 物理 Ctrl+Alt+A 调起系统选区截图（Windows 的 QQ 截图习惯，对应
+            // macOS 原生 ⇧⌘4）。截图热键同属系统管，走 System Events 特权
+            // 注入（同显示桌面/任务管理器，见 post.rs 边界结论）。
+            post::trigger_chord_system(Chord {
+                keycode: keys::FOUR,
+                flags: flags::SHIFT | flags::COMMAND,
+            });
+            info("已提交系统截图（Ctrl+Alt+A → ⇧⌘4）");
+        }
         Job::Action(laterkey_core::Action::TaskManager) => {
             // 任务管理器 = macOS 强制退出窗口（⌘⌥Esc）。这个 WindowServer 热键
             // 不认用户态合成的 CGEvent——真机实测：完整修饰键手势序列（含
