@@ -25,13 +25,7 @@ use crate::toggles::{self, Toggles};
 pub fn run() -> Result<(), String> {
     let _instance = crate::instance::InstanceLock::acquire()?;
 
-    if !laterkey_platform_mac::ax_trusted() {
-        // 只弹一次系统请求；拦截线程里等待授权（tap.rs wait_for_accessibility），
-        // 授权后自动装载。这里绝不能因缺权限退出——launchd KeepAlive 会重启成
-        // flap：每轮再弹一次授权请求（弹窗风暴），且 tap 装在事件管线最前端，
-        // 高频拆装叠加系统繁忙会堵死全系统键鼠输入（2026-12-04 事故）。
-        laterkey_platform_mac::request_ax_access();
-    }
+    request_ax_access_once();
 
     let base_config = crate::app::load_base_config()?;
     let toggles = Arc::new(RwLock::new(Toggles::load()));
@@ -69,6 +63,39 @@ pub fn run() -> Result<(), String> {
     )?;
 
     run_event_loop(toggles, update_tx, base_config, shared, panel_tx)
+}
+
+/// 首次未授权时请求一次辅助功能权限；此后不再由启动流程自动弹窗。
+///
+/// 常驻进程可能被外部强杀后由 launchd 重启。若每次启动都请求，用户已经
+/// 授权/处理过的「设备控制和数据访问」窗口会随重启再次出现；2026-12-04
+/// 实测授权后原弹窗还可能残留。未授权时拦截线程会等待（tap.rs），用户可在
+/// 设置面板重新开启，或显式运行 `laterkey doctor --request-access`。
+fn request_ax_access_once() {
+    if laterkey_platform_mac::ax_trusted() {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME") else {
+        eprintln!(
+            "[laterkey] 未找到用户目录，跳过自动授权请求；可运行 laterkey doctor --request-access"
+        );
+        return;
+    };
+    let dir = std::path::PathBuf::from(home).join(".config/laterkey");
+    let marker = dir.join(".ax-access-requested");
+    if marker.exists() {
+        eprintln!(
+            "[laterkey] 辅助功能未授权；启动时已请求过一次，不再自动弹窗。\
+             请在设置面板重新开启，或运行 laterkey doctor --request-access"
+        );
+        return;
+    }
+    // 先落标记再请求：即使进程在弹窗期间被强杀，下次启动也不会重弹。
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&marker, [])) {
+        eprintln!("[laterkey] 无法记录授权请求状态（{e}），跳过自动弹窗；可运行 laterkey doctor --request-access");
+        return;
+    }
+    laterkey_platform_mac::request_ax_access();
 }
 
 fn run_event_loop(
