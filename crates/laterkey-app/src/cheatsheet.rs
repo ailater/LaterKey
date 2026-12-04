@@ -208,7 +208,9 @@ impl CheatSheetView {
                 .with_inner_size(SIZE)
                 .with_resizable(false)
                 .with_always_on_top()
-                // 需要接收点击、Esc 和失焦事件：弹窗不再依赖 Ctrl 松开关闭。
+                // 可交互（点击、悬停）：但无边框窗口不会让应用成为前台，
+                // 键盘事件仍全进前台应用——Esc 与失焦关闭在这里收不到，
+                // Esc 由 tap 层代收（tap.rs on_key → cheatsheet_close_req）。
                 .with_active(true)
                 // 无边框 + 透明：面板直接悬浮（键指如飞式）
                 .with_decorations(false)
@@ -237,6 +239,9 @@ impl CheatSheetView {
             crate::font::upgrade_sheet_fonts(ui.ctx());
         }
 
+        // Esc 关闭只在应用碰巧是前台（如托盘菜单刚交互完、应用短暂激活）时
+        // 收得到；手势开的浮窗不激活应用，Esc 走 tap 层代收（cheatsheet_visible
+        // / cheatsheet_close_req，gui.rs 轮询）。两条路径同归于 st.close。
         if ui.input(|i| i.viewport().close_requested()) || ui.input(|i| i.key_pressed(Key::Escape))
         {
             st.close = true;
@@ -974,6 +979,53 @@ mod headless_layout_tests {
             });
         let out = ctx.end_pass();
         ctx.tessellate(out.shapes, 1.0)
+    }
+
+    /// Esc 按下必须置位关闭请求（gui.rs 轮询到才隐藏视口）。注意这只验证
+    /// egui 链路本身：浮窗不激活应用时按键到不了窗口（实测 2026-12-04，
+    /// 应用非前台时 egui 的 Esc 分支永远不触发），那条路走的是 tap 层代收，
+    /// 见 tap.rs on_key 的 cheatsheet_visible / cheatsheet_close_req。
+    #[test]
+    fn escape_key_requests_close() {
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let shared = Arc::new(laterkey_platform_mac::Shared::new(tx, false));
+        shared.set_cheatsheet(Arc::new(fake_sheet()));
+        let view = CheatSheetView::new(shared.clone(), CheatsheetConfig::default());
+        view.prepare_open(0, 0);
+        assert!(!view.close_requested(), "开窗瞬间不应带关闭请求");
+
+        let ctx = egui::Context::default();
+        crate::font::setup(&ctx);
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(SIZE[0], SIZE[1]),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: Some(egui::Key::Escape),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::default(),
+            }],
+            ..Default::default()
+        };
+        ctx.begin_pass(raw);
+        let mut root = egui::Ui::new(
+            ctx.clone(),
+            egui::Id::new("cheatsheet-headless-esc"),
+            egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(SIZE[0], SIZE[1]),
+            )),
+        );
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
+            .show(&mut root, |ui| {
+                view.draw(ui, laterkey_core::DisplayRules::default())
+            });
+        let _ = ctx.end_pass();
+        assert!(view.close_requested(), "Esc 必须置位关闭请求");
     }
 
     /// 面板底（PANEL_BG）图元必须铺满整窗（回归：ui.horizontal 18px 陷阱、

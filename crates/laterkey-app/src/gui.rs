@@ -26,7 +26,10 @@ pub fn run() -> Result<(), String> {
     let _instance = crate::instance::InstanceLock::acquire()?;
 
     if !laterkey_platform_mac::ax_trusted() {
-        // 托盘里给入口去开授权；同时弹一次系统请求
+        // 只弹一次系统请求；拦截线程里等待授权（tap.rs wait_for_accessibility），
+        // 授权后自动装载。这里绝不能因缺权限退出——launchd KeepAlive 会重启成
+        // flap：每轮再弹一次授权请求（弹窗风暴），且 tap 装在事件管线最前端，
+        // 高频拆装叠加系统繁忙会堵死全系统键鼠输入（2026-12-04 事故）。
         laterkey_platform_mac::request_ax_access();
     }
 
@@ -52,7 +55,9 @@ pub fn run() -> Result<(), String> {
         update_rx,
         panel_rx,
     )?;
-    let _tap = laterkey_platform_mac::EventTap::start(
+    // deferred：未授权时拦截线程在后台等，托盘/设置照常起来（权限卡片可见、
+    // 可去授权）；用阻塞的 start 会把主线程卡在等授权上，托盘都出不来
+    let _tap = laterkey_platform_mac::EventTap::start_deferred(
         shared.clone(),
         laterkey_core::Remapper::new(compiled.rules.clone()),
         laterkey_platform_mac::TapOptions {
@@ -366,13 +371,29 @@ impl eframe::App for TrayApp {
                 .get_or_insert_with(|| CheatSheetView::new(self.shared.clone(), visual));
             view.prepare_open(pid, release);
             self.cheatsheet_open = true;
+            // 浮窗不激活应用（无焦点），Esc 收不到——tap 层按这个标记认领
+            // 裸 Esc 代收（见 tap.rs on_key）；关闭时撤标记。
+            self.shared
+                .cheatsheet_visible
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             // AX 读菜单可能上百毫秒：后台线程读，浮窗先显示旧数据/读取中
             crate::cheatsheet::fetch_in_background(self.shared.clone(), pid);
             ctx.request_repaint();
         }
         if let Some(view) = &self.cheatsheet {
-            if self.cheatsheet_open && view.close_requested() {
-                self.cheatsheet_open = false;
+            if self.cheatsheet_open {
+                // tap 认领的 Esc 也要清：swap 在判断前执行，两个来源无论谁
+                // 命中，剩余标记都不能带进下一次开窗
+                let tap_close = self
+                    .shared
+                    .cheatsheet_close_req
+                    .swap(false, std::sync::atomic::Ordering::Relaxed);
+                if view.close_requested() || tap_close {
+                    self.cheatsheet_open = false;
+                    self.shared
+                        .cheatsheet_visible
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
+                }
             }
             let t = self.toggles.read().unwrap_or_else(|p| p.into_inner());
             let display = DisplayRules {

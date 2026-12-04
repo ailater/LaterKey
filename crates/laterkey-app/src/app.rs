@@ -110,13 +110,9 @@ fn run_remap(
     let host = mac::host_app();
     let group_table = compiled.groups.clone();
 
-    if !mac::ax_trusted() {
-        return Err(
-            "没有辅助功能权限：到 系统设置 › 隐私与安全性 › 辅助功能 里勾选运行本命令的应用。\
-             也可以运行 `laterkey doctor --request-access` 让系统弹出请求"
-                .into(),
-        );
-    }
+    // 不在这里因缺辅助功能权限而退出：EventTap::start 会等授权（tap.rs
+    // wait_for_accessibility），退出只会让 launchd KeepAlive 重启成 flap
+    // （2026-12-04 事故）。
 
     let (tx, rx) = mpsc::sync_channel(64);
     let shared = Arc::new(mac::Shared::new(tx, verbose));

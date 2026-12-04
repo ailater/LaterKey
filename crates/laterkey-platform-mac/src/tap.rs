@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, RwLock};
 use std::thread::JoinHandle;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use laterkey_core::{Action, Chord, ClipboardEntry, Decision, Env, Input, Kind, Remapper, Rules};
 
@@ -124,6 +124,10 @@ pub struct Shared {
     pub cheatsheet_release: AtomicU64,
     /// 速览触发瞬间的原应用 pid，GUI 激活浮窗后仍用它读取菜单/执行快捷键。
     pub cheatsheet_target_pid: AtomicI32,
+    /// 速览浮窗当前可见（GUI 写，拦截线程读）：Esc 认领只在可见时生效。
+    pub cheatsheet_visible: AtomicBool,
+    /// 速览浮窗可见期间 tap 认领了 Esc（tap 写，GUI 轮询到就关窗并清零）。
+    pub cheatsheet_close_req: AtomicBool,
     /// 速览数据快照：读取线程写，GUI 读。version 变了才有新数据
     cheatsheet: RwLock<Arc<CheatSheet>>,
     pub cheatsheet_version: AtomicU64,
@@ -154,6 +158,8 @@ impl Shared {
             cheatsheet_seq: AtomicU64::new(0),
             cheatsheet_release: AtomicU64::new(0),
             cheatsheet_target_pid: AtomicI32::new(0),
+            cheatsheet_visible: AtomicBool::new(false),
+            cheatsheet_close_req: AtomicBool::new(false),
             cheatsheet: RwLock::new(Arc::new(CheatSheet::default())),
             cheatsheet_version: AtomicU64::new(0),
             jobs,
@@ -501,6 +507,18 @@ impl TapCtx {
             self.remapper = Remapper::new(rules);
         }
         let groups = shared.groups.load(Ordering::Relaxed);
+        // 速览浮窗可见时认领裸 Esc：浮窗是无边框非激活窗口，应用不在前台，
+        // 系统键盘事件全进前台应用，浮窗自己的 egui Esc 分支收不到——只能由
+        // tap 代收。吞掉按键不给前台应用（弹窗语义），GUI 轮询到 close_req
+        // 就关窗。带修饰键的 Esc（⌘⌥Esc 等）不是关弹窗的意图，放行。
+        if ty == EVENT_KEY_DOWN
+            && shared.cheatsheet_visible.load(Ordering::Relaxed)
+            && CGEventGetIntegerValueField(event, FIELD_KEYCODE) == laterkey_core::keys::ESCAPE
+            && CGEventGetFlags(event) & laterkey_core::flags::ANY_MODIFIER == 0
+        {
+            shared.cheatsheet_close_req.store(true, Ordering::Relaxed);
+            return null_mut();
+        }
         let mut trace = TapTrace {
             stats: &shared.stats,
             verbose: shared.verbose,
@@ -605,28 +623,38 @@ fn unix_ms() -> u64 {
 pub struct EventTap {
     /// 拦截线程的 CFRunLoopRef（已 retain），用来从别的线程叫停
     runloop: Arc<AtomicPtr<c_void>>,
+    /// 退出请求：拦截线程在等授权的睡眠里也能看到（否则 Drop 的 join 会卡死
+    /// 在等授权循环上）
+    cancel: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl EventTap {
-    /// 起拦截线程并装上拦截层；装好了（或失败）才返回。
+    /// 起拦截线程并装上拦截层；装好了（或失败）才返回。辅助功能未授权时
+    /// **阻塞等待授权**而不是报错退出——进程退出会让 launchd KeepAlive 重启成
+    /// flap，而 tap 装在事件管线最前端（kCGHIDEventTap + HeadInsert），高频
+    /// 拆装叠加系统繁忙会把全系统键鼠事件堵死（2026-12-04 事故）。适合 CLI
+    /// `run`；GUI 托盘要立即起来，用 [`Self::start_deferred`]。
     pub fn start(
         shared: Arc<Shared>,
         remapper: Remapper,
         opts: TapOptions,
     ) -> Result<Self, String> {
         let runloop = Arc::new(AtomicPtr::new(null_mut()));
+        let cancel = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name("laterkey-tap".into())
-            .spawn({
-                let runloop = runloop.clone();
-                move || tap_main(shared, remapper, opts, runloop, ready_tx)
-            })
-            .map_err(|e| format!("拦截线程启动失败：{e}"))?;
+        let thread = Self::spawn_thread(
+            shared,
+            remapper,
+            opts,
+            runloop.clone(),
+            cancel.clone(),
+            ready_tx,
+        )?;
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(EventTap {
                 runloop,
+                cancel,
                 thread: Some(thread),
             }),
             Ok(Err(e)) => {
@@ -639,10 +667,52 @@ impl EventTap {
             }
         }
     }
+
+    /// 同 [`Self::start`]，但立即返回，拦截线程在后台等授权后自行装载。
+    /// GUI 托盘模式专用：不能因等授权卡住主线程——托盘和设置面板要能起来，
+    /// 用户从权限卡片去授权，授权后拦截层自动接上（无需重启）。
+    pub fn start_deferred(
+        shared: Arc<Shared>,
+        remapper: Remapper,
+        opts: TapOptions,
+    ) -> Result<Self, String> {
+        let runloop = Arc::new(AtomicPtr::new(null_mut()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        // ready 通道的接收端随手丢弃：tap_main 的 send 结果本来就是 let _ 忽略
+        let (ready_tx, _ready_rx) = mpsc::channel();
+        let thread = Self::spawn_thread(
+            shared,
+            remapper,
+            opts,
+            runloop.clone(),
+            cancel.clone(),
+            ready_tx,
+        )?;
+        Ok(EventTap {
+            runloop,
+            cancel,
+            thread: Some(thread),
+        })
+    }
+
+    fn spawn_thread(
+        shared: Arc<Shared>,
+        remapper: Remapper,
+        opts: TapOptions,
+        runloop: Arc<AtomicPtr<c_void>>,
+        cancel: Arc<AtomicBool>,
+        ready: mpsc::Sender<Result<(), String>>,
+    ) -> Result<JoinHandle<()>, String> {
+        std::thread::Builder::new()
+            .name("laterkey-tap".into())
+            .spawn(move || tap_main(shared, remapper, opts, runloop, cancel, ready))
+            .map_err(|e| format!("拦截线程启动失败：{e}"))
+    }
 }
 
 impl Drop for EventTap {
     fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
         let rl = self.runloop.load(Ordering::Acquire);
         if !rl.is_null() {
             // SAFETY: rl 是拦截线程 retain 过的 CFRunLoop；叫停后等线程自己收尾
@@ -654,17 +724,51 @@ impl Drop for EventTap {
     }
 }
 
+/// 辅助功能未授权时在拦截线程里等，授权（或收到退出请求）才返回。
+///
+/// 为什么等而不退：见 [`EventTap::start`] 注释——退出即 flap，flap 即弹窗风暴
+/// （每次重启入口还会 request_ax_access 弹一次）+ 全系统输入闸门反复拆装。
+/// 为什么不在这里弹授权请求：轮询弹窗就是弹窗风暴本身，弹窗只由启动入口发
+/// 一次（gui.rs 的 request_ax_access / `doctor --request-access`）。
+fn wait_for_accessibility(cancel: &AtomicBool) -> bool {
+    if super::ax_trusted() {
+        return true;
+    }
+    eprintln!(
+        "[laterkey] 等待辅助功能授权（系统设置 › 隐私与安全性 › 辅助功能），每 2 秒检查一次；\
+         授权后拦截层自动装载，无需重启"
+    );
+    wait_loop(super::ax_trusted, cancel)
+}
+
+/// 等待循环本体（拆出来是为了能用假谓词做无头测试）。
+fn wait_loop(granted: impl Fn() -> bool, cancel: &AtomicBool) -> bool {
+    // 2s 一轮、100ms 分片：退出请求最迟 100ms 后被看到，Drop 的 join 不卡
+    while !cancel.load(Ordering::Relaxed) {
+        if granted() {
+            return true;
+        }
+        for _ in 0..20 {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    false
+}
+
 fn tap_main(
     shared: Arc<Shared>,
     remapper: Remapper,
     opts: TapOptions,
     runloop: Arc<AtomicPtr<c_void>>,
+    cancel: Arc<AtomicBool>,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
-    if !super::ax_trusted() {
-        let _ = ready.send(Err(
-            "没有辅助功能权限：系统设置 › 隐私与安全性 › 辅助功能".into()
-        ));
+    // 未授权就地等待（不退出进程，原因见 wait_for_accessibility）；等待中
+    // 收到退出请求就静默收尾
+    if !wait_for_accessibility(&cancel) {
         return;
     }
 
@@ -750,7 +854,26 @@ fn tap_main(
 mod tests {
     use super::*;
     use laterkey_core::{flags, groups, keys, Rules};
+    use std::cell::Cell;
     use std::time::Duration;
+
+    /// 等授权循环：授权了返回 true；退出请求优先于授权判断，返回 false。
+    /// （ax_trusted 是系统调用没法无头测，谓词注入后只测循环本身。）
+    #[test]
+    fn wait_loop_grant_and_cancel() {
+        // 第三次检查才「授权」：证明轮询真的在反复调谓词
+        let calls = Cell::new(0u32);
+        let granted = || {
+            calls.set(calls.get() + 1);
+            calls.get() >= 3
+        };
+        assert!(wait_loop(granted, &AtomicBool::new(false)));
+        assert!(calls.get() >= 3);
+
+        // 退出请求先到：即使永远等不到授权也立刻返回 false（Drop 不卡死）
+        let cancel = AtomicBool::new(true);
+        assert!(!wait_loop(|| false, &cancel));
+    }
 
     /// 造一个事件，字段布局与真实硬件事件相同（类型、键码、标志位）。不投递。
     fn key(ty: u32, keycode: i64, flag_values: u64) -> Cf {
