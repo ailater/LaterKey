@@ -23,6 +23,8 @@ pub struct Toggles {
     pub shortcuts_peek: bool,
     /// 物理 Win+D 显示桌面
     pub win_key_show_desktop: bool,
+    /// 物理 Win+←/→ 把前台窗口移到相邻屏幕
+    pub win_key_move_display: bool,
     /// 物理 Ctrl+Alt+A 系统截图
     pub screenshot: bool,
     /// 隐藏菜单栏图标（仅界面状态，不进规则编译；恢复入口 = Ctrl+Alt+K）
@@ -52,6 +54,7 @@ impl Default for Toggles {
             settings_hotkey: true,
             shortcuts_peek: true,
             win_key_show_desktop: true,
+            win_key_move_display: true,
             screenshot: true,
             hide_tray_icon: false,
             dock_click_minimize: true,
@@ -101,6 +104,7 @@ pub fn apply(base: &Config, toggles: &Toggles) -> Result<Compiled, String> {
     cfg.remap.win_key_lock = toggles.master && toggles.win_key_lock;
     cfg.remap.win_key_clipboard = toggles.master && toggles.win_key_clipboard;
     cfg.remap.win_key_show_desktop = toggles.master && toggles.win_key_show_desktop;
+    cfg.remap.win_key_move_display = toggles.master && toggles.win_key_move_display;
     cfg.remap.screenshot = toggles.master && toggles.screenshot;
     cfg.remap.task_manager = toggles.master && toggles.task_manager;
     cfg.remap.settings_hotkey = toggles.master && toggles.settings_hotkey;
@@ -194,6 +198,23 @@ mod tests {
                 .unwrap()
                 .rules
                 .win_key_show_desktop
+        );
+    }
+
+    #[test]
+    fn win_move_display_toggle_gates_the_rule() {
+        assert!(Toggles::default().win_key_move_display);
+        let compiled = apply(&Config::default(), &Toggles::default()).unwrap();
+        assert!(compiled.rules.win_key_move_display);
+        let toggles = Toggles {
+            win_key_move_display: false,
+            ..Default::default()
+        };
+        assert!(
+            !apply(&Config::default(), &toggles)
+                .unwrap()
+                .rules
+                .win_key_move_display
         );
     }
 

@@ -20,6 +20,7 @@ ctrl_arrows = true            # Ctrl+←/→/退格 按词跳转/删除（⌥）
 win_key_lock = true           # Win(⌘)+L 锁屏
 win_key_clipboard = true      # Win(⌘)+V 剪贴板历史面板：搜索历史、选中贴回
 win_key_show_desktop = true   # Win(⌘)+D 显示桌面（同 Windows 习惯）
+win_key_move_display = true   # Win(⌘)+←/→ 把前台窗口移到相邻屏幕（关掉后回落为 ⌃←/⌃→ 切换空间）
 task_manager = true           # Ctrl+Alt+Del 或 Ctrl+Esc 呼出强制退出窗口
 screenshot = true             # Ctrl+Alt+A 调起系统选区截图（同 ⇧⌘4，QQ 截图习惯）
 settings_hotkey = true          # Ctrl+Alt+K 全局唤出设置面板
@@ -112,6 +113,7 @@ pub struct RemapConfig {
     pub win_key_lock: bool,
     pub win_key_clipboard: bool,
     pub win_key_show_desktop: bool,
+    pub win_key_move_display: bool,
     pub task_manager: bool,
     pub screenshot: bool,
     pub settings_hotkey: bool,
@@ -131,6 +133,8 @@ impl Default for RemapConfig {
             // Win+V 剪贴板历史面板默认开；只拦裸 Win+V，⌘V 粘贴不受影响
             win_key_clipboard: true,
             win_key_show_desktop: true,
+            // Win+←/→ 跨屏移窗默认开；只拦裸 Win+←/→，关掉后回落 ⌃←/⌃→ 切空间
+            win_key_move_display: true,
             task_manager: true,
             screenshot: true,
             settings_hotkey: true,
@@ -376,6 +380,7 @@ pub fn compile(cfg: &Config) -> Result<Compiled, String> {
             win_key_lock: cfg.remap.win_key_lock,
             win_key_clipboard: cfg.remap.win_key_clipboard,
             win_key_show_desktop: cfg.remap.win_key_show_desktop,
+            win_key_move_display: cfg.remap.win_key_move_display,
             task_manager: cfg.remap.task_manager,
             screenshot: cfg.remap.screenshot,
             settings_hotkey: cfg.remap.settings_hotkey,
@@ -436,6 +441,14 @@ mod tests {
         // F2 → 回车、F5 → ⌘R 是用户点名要的，默认就有
         assert_eq!(compiled.rules.substitutes.len(), 2);
         assert!(compiled.rules.win_key_clipboard, "Win+V 剪贴板面板默认开");
+    }
+
+    #[test]
+    fn win_move_display_defaults_on_and_can_be_disabled() {
+        let compiled = compile(&Config::default()).unwrap();
+        assert!(compiled.rules.win_key_move_display);
+        let cfg = parse("[remap]\nwin_key_move_display = false\n").unwrap();
+        assert!(!compile(&cfg).unwrap().rules.win_key_move_display);
     }
 
     #[test]

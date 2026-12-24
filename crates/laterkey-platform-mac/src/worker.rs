@@ -422,6 +422,16 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// 物理 Win+←/→：把前台窗口移到相邻屏幕。AX 调用带 1 秒消息超时，卡住
+/// 的应用最多拖住 worker 一轮，与 Dock 最小化同口径。
+fn move_window_across_displays(direction: super::display::Direction) {
+    match super::display::move_front_window(direction) {
+        Ok(super::display::Outcome::Moved) => info("已把前台窗口移到相邻屏幕"),
+        Ok(super::display::Outcome::NoTarget) => info("这一侧没有相邻屏幕，窗口原地不动"),
+        Err(e) => info(&format!("跨屏移窗失败：{e}")),
+    }
+}
+
 fn handle(shared: &Shared, job: Job) {
     match job {
         Job::Substitute(chord) => {
@@ -467,6 +477,12 @@ fn handle(shared: &Shared, job: Job) {
                 flags: 0,
             });
             info("已提交显示桌面（Win+D）");
+        }
+        Job::Action(laterkey_core::Action::WindowToLeftDisplay) => {
+            move_window_across_displays(super::display::Direction::Left);
+        }
+        Job::Action(laterkey_core::Action::WindowToRightDisplay) => {
+            move_window_across_displays(super::display::Direction::Right);
         }
         Job::Action(laterkey_core::Action::Screenshot) => {
             // 物理 Ctrl+Alt+A 调起系统选区截图（Windows 的 QQ 截图习惯，对应

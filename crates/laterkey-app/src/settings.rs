@@ -560,6 +560,12 @@ fn keys_section(ui: &mut egui::Ui, t: &mut Toggles, changed: &mut bool) {
             );
             *changed |= row(
                 ui,
+                "Win+←/→ 移窗到相邻屏幕",
+                "把前台窗口整体搬到左/右边的屏幕（关掉后恢复 ⌃←/⌃→ 切换空间）",
+                &mut t.win_key_move_display,
+            );
+            *changed |= row(
+                ui,
                 "任务管理器",
                 "Ctrl+Alt+Del 或 Ctrl+Esc 呼出强制退出",
                 &mut t.task_manager,

@@ -95,6 +95,10 @@ pub enum Action {
     TaskManager,
     /// 显示桌面（物理 Win+D，对应 Windows 习惯）
     ShowDesktop,
+    /// 把前台窗口移到左侧相邻屏幕（物理 Win+←，对应 Windows 跨屏移动窗口）
+    WindowToLeftDisplay,
+    /// 把前台窗口移到右侧相邻屏幕（物理 Win+→）
+    WindowToRightDisplay,
     /// 系统截图（物理 Ctrl+Alt+A，对应 QQ 截图习惯）
     Screenshot,
     /// 全局快捷键唤出设置面板
@@ -171,6 +175,8 @@ pub struct Rules {
     pub win_key_clipboard: bool,
     /// Win(⌘) + D 显示桌面
     pub win_key_show_desktop: bool,
+    /// Win(⌘) + ←/→ 把前台窗口移到相邻屏幕（关掉后回落为 ⌃←/⌃→ 切换空间）
+    pub win_key_move_display: bool,
     /// 任务管理器：物理 Ctrl+Alt+Del(退格) 或物理 Ctrl+Esc 呼出强制退出
     pub task_manager: bool,
     /// 系统截图：物理 Ctrl+Alt+A 调起系统选区截图（⇧⌘4）
@@ -197,6 +203,7 @@ impl Default for Rules {
             // Win+V 弹剪贴板历史面板；⌘V（Ctrl+V 改写来的）不受影响
             win_key_clipboard: true,
             win_key_show_desktop: true,
+            win_key_move_display: true,
             task_manager: true,
             screenshot: true,
             settings_hotkey: true,
@@ -427,6 +434,8 @@ impl Remapper {
                 V if self.rules.win_key_clipboard => Some(Action::ClipboardHistory),
                 L if self.rules.win_key_lock => Some(Action::LockScreen),
                 D if self.rules.win_key_show_desktop => Some(Action::ShowDesktop),
+                LEFT if self.rules.win_key_move_display => Some(Action::WindowToLeftDisplay),
+                RIGHT if self.rules.win_key_move_display => Some(Action::WindowToRightDisplay),
                 _ => None,
             };
             if let Some(action) = action {
@@ -1387,6 +1396,67 @@ mod tests {
         assert_eq!(
             r.on_input(Input::key_down(keys::D, CMD_L), &env),
             Decision::Keep
+        );
+    }
+
+    #[test]
+    fn win_arrows_move_window_across_displays() {
+        let mut r = Remapper::new(Rules::default());
+        let env = plain();
+        assert_eq!(
+            r.on_input(Input::key_down(LEFT, CMD_L), &env),
+            Decision::Action(Action::WindowToLeftDisplay)
+        );
+        // 按住不放的重复事件只吞，不再触发
+        assert_eq!(
+            r.on_input(Input::key_down(LEFT, CMD_L).repeated(), &env),
+            Decision::Consume
+        );
+        assert_eq!(
+            r.on_input(Input::key_up(LEFT, CMD_L), &env),
+            Decision::Consume
+        );
+        assert_eq!(
+            r.on_input(Input::key_down(keys::RIGHT, CMD_L), &env),
+            Decision::Action(Action::WindowToRightDisplay)
+        );
+        assert_eq!(
+            r.on_input(Input::key_up(keys::RIGHT, CMD_L), &env),
+            Decision::Consume
+        );
+    }
+
+    #[test]
+    fn win_arrows_require_bare_cmd() {
+        let mut r = Remapper::new(Rules::default());
+        let env = plain();
+        // 多按 Shift 不触发。改写跟随修饰键按下状态：先发 FlagsChanged，
+        // ⌘⇧← 走普通改写（→ ⌃⇧←），不被跨屏动作截走
+        r.on_input(Input::flags_changed(keys::COMMAND, CMD_L), &env);
+        assert_eq!(
+            r.on_input(Input::key_down(LEFT, SHIFT_DOWN | CMD_L), &env),
+            Decision::Rewrite {
+                keycode: LEFT,
+                flags: SHIFT_DOWN | CTL_DOWN
+            }
+        );
+    }
+
+    #[test]
+    fn win_arrows_can_be_disabled_and_fall_back_to_space_switch() {
+        // 关掉开关：Win+← 恢复为 ⌃←（切换空间），与改前行为一致
+        let mut r = Remapper::new(Rules {
+            win_key_move_display: false,
+            ..Default::default()
+        });
+        let env = plain();
+        r.on_input(Input::flags_changed(keys::COMMAND, CMD_L), &env);
+        assert_eq!(
+            r.on_input(Input::key_down(LEFT, CMD_L), &env),
+            Decision::Rewrite {
+                keycode: LEFT,
+                flags: CTL_DOWN
+            }
         );
     }
 

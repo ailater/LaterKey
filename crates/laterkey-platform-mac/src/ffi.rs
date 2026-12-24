@@ -56,6 +56,8 @@ pub const NUMBER_SINT64: isize = 4;
 pub const NUMBER_FLOAT64: isize = 6;
 
 // ---- AXValueType
+pub const AX_VALUE_CGPOINT: u32 = 1;
+pub const AX_VALUE_CGSIZE: u32 = 2;
 pub const AX_VALUE_CGRECT: u32 = 3;
 
 pub type CGEventTapCallBack =
@@ -98,6 +100,12 @@ extern "C" {
     pub fn CGPreflightPostEventAccess() -> bool;
     pub fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
     pub fn CGRectMakeWithDictionaryRepresentation(dict: CFTypeRef, rect: *mut CGRect) -> bool;
+    pub fn CGGetActiveDisplayList(
+        max_displays: u32,
+        active_displays: *mut u32,
+        display_count: *mut u32,
+    ) -> i32;
+    pub fn CGDisplayBounds(display: u32) -> CGRect;
 
     pub static kCGWindowOwnerPID: CFStringRef;
     pub static kCGWindowLayer: CFStringRef;
@@ -190,6 +198,7 @@ extern "C" {
         value: CFTypeRef,
     ) -> i32;
     pub fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout: f32) -> i32;
+    pub fn AXValueCreate(the_type: u32, value_ptr: *const c_void) -> AXValueRef;
     pub fn AXValueGetValue(value: AXValueRef, the_type: u32, value_ptr: *mut c_void) -> bool;
     pub fn AXValueGetTypeID() -> usize;
 }
