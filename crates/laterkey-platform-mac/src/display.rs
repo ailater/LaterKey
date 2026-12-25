@@ -1,16 +1,17 @@
-//! 跨屏移窗（物理 Win+←/→）：把前台应用的聚焦窗口整体搬到左/右相邻屏幕。
+//! 跨屏移窗（物理 Win+←/→）：把前台应用的聚焦窗口搬到左/右相邻屏幕，并
+//! 铺满目标屏的可视区（不是 macOS 原生全屏——那会进独立空间；铺满指填满
+//! 去掉菜单栏/程序坞后的区域）。
 //!
 //! 只挪聚焦窗口，不动应用的其他窗口（同 Windows 跨屏移动窗口的口径）。
 //! 屏幕枚举走 CoreGraphics（CGGetActiveDisplayList + CGDisplayBounds）：
 //! 它与 AX 的 AXPosition 同用「主显示器左上角为原点」的全局坐标，且无
 //! 主线程限制——worker 线程拿不到 MainThreadMarker，NSScreen 用不了
 //! （真机踩过：`NSScreen::screens` 要求 mtm 参数，见 Cargo.toml 依赖注释）。
-//! 菜单栏高度从窗口服务器里 Dock 进程的主菜单窗口（layer 24）读，读不到
-//! 按 0 算；程序坞不做避让——窗口居中落地，只有贴底才可能压住坞，可接受。
+//! 可视区按 Dock 进程贴边的横条窗口（菜单栏/程序坞/状态项）逐屏内收：
+//! 副屏带不带菜单栏、坞在哪块屏，都由实测窗口位置决定，不猜系统配置。
 //!
 //! 找目标屏幕按屏幕中心的 x 比较：中心在左边的就是「左侧屏幕」（取最近的一
-//! 块），没有就原地不动。落点把窗口在目标屏可视区内居中，窗口比屏幕大时只
-//! 缩不放，保证完整可见。
+//! 块），没有就原地不动。
 
 use std::ffi::{c_void, CStr};
 
@@ -23,8 +24,8 @@ use super::geometry::{CGPoint, CGRect, CGSize};
 const AX_TIMEOUT: f32 = 1.0;
 /// 枚举屏幕数的上限。转接再多也不至于一块屏拖垮一次移动。
 const MAX_DISPLAYS: usize = 8;
-/// 主菜单窗口层（NSMainMenuWindowLevel）。菜单栏由 Dock 进程持有。
-const MAIN_MENU_LAYER: i64 = 24;
+/// 判定「贴边」的容差（点）：Dock 各窗口与屏幕边缘的坐标最多差这么多。
+const EDGE_TOLERANCE: f64 = 2.0;
 
 /// 移动方向（按屏幕中心的 x 排）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub enum Outcome {
 }
 
 /// 一块屏幕的两个矩形（全局坐标，原点在主显示器左上角）：
-/// frame 用于判属与找邻居，visible（主屏扣掉菜单栏）用于落点夹取。
+/// frame 用于判属与找邻居，visible（扣掉菜单栏/程序坞）用于落点铺满。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ScreenRects {
     frame: CGRect,
@@ -98,9 +99,10 @@ pub fn move_front_window(direction: Direction) -> Result<Outcome, String> {
     let Some(target) = neighbor(&screens, from, direction) else {
         return Ok(Outcome::NoTarget);
     };
-    let landing = landing_frame(current, screens[target].visible);
+    // 铺满目标屏可视区（可视区已按菜单栏/程序坞内收）
+    let landing = screens[target].visible;
 
-    // 先改大小再挪位置：窗口比目标屏大时，先缩再移不会有一瞬间超出屏幕
+    // 先改大小再挪位置：不会有一瞬间超出屏幕
     if landing.size != current.size {
         // SAFETY: win 是有效的 AXUIElement
         let err = unsafe { ax_set_size(win, landing.size) };
@@ -147,7 +149,7 @@ unsafe fn focused_window(app: AXUIElementRef) -> Option<Cf> {
 }
 
 /// 枚举全部屏幕。frame 来自 CGDisplayBounds（左上原点全局坐标，与 AX 一致，
-/// 换算都省了）；主屏的 visible 扣掉菜单栏。
+/// 换算都省了）；visible 按 Dock 的贴边窗口逐屏内收。
 fn screens_in_ax_coords() -> Option<Vec<ScreenRects>> {
     let mut ids = [0u32; MAX_DISPLAYS];
     let mut count = 0u32;
@@ -156,7 +158,7 @@ fn screens_in_ax_coords() -> Option<Vec<ScreenRects>> {
     if err != 0 || count == 0 {
         return None;
     }
-    let menu_bar = menu_bar_height();
+    let strips = dock_window_rects();
     let mut out = Vec::new();
     for &id in &ids[..count as usize] {
         // SAFETY: id 来自枚举结果，此刻仍然有效
@@ -164,38 +166,30 @@ fn screens_in_ax_coords() -> Option<Vec<ScreenRects>> {
         if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
             continue;
         }
-        // 主屏 = 原点 (0,0)；菜单栏只在主屏避让（副屏是否带菜单栏随
-        // 「显示器各自有独立空间」设置变化，多留 25pt 意义不大）
-        let top = if frame.origin.x == 0.0 && frame.origin.y == 0.0 {
-            frame.origin.y + menu_bar
-        } else {
-            frame.origin.y
-        };
-        let height = frame.origin.y + frame.size.height - top;
-        if height <= 0.0 {
+        let visible = visible_frame(frame, &strips);
+        if visible.size.width <= 0.0 || visible.size.height <= 0.0 {
             continue;
         }
-        out.push(ScreenRects {
-            frame,
-            visible: CGRect::new(frame.origin.x, top, frame.size.width, height),
-        });
+        out.push(ScreenRects { frame, visible });
     }
     (!out.is_empty()).then_some(out)
 }
 
-/// 菜单栏高度（点）：窗口服务器里 Dock 进程持有的主菜单窗口（layer 24）。
-/// 读不到（分屏应用、查询失败）按 0 算——落点最多顶到屏幕上缘，不影响可用性。
-fn menu_bar_height() -> f64 {
+/// Dock 进程持有的在屏窗口矩形。菜单栏（layer 24）、程序坞（layer 20）、
+/// 状态项（layer 25）都在里面，不按层过滤——「贴边横条」的几何特征
+/// （见 [`visible_frame`]）足以筛出有用的，也免去对层值的硬编码依赖。
+fn dock_window_rects() -> Vec<CGRect> {
     let Some(dock_pid) = focus::dock_pid() else {
-        return 0.0;
+        return Vec::new();
     };
     // SAFETY: 只读查询；返回的数组带一个引用，交给 Cf 释放
     let list =
         unsafe { Cf::owned(CGWindowListCopyWindowInfo(LIST_ON_SCREEN_ONLY, 0) as *mut c_void) };
     if list.is_null() {
-        return 0.0;
+        return Vec::new();
     }
     let list = list.as_cf();
+    let mut out = Vec::new();
     // SAFETY: list 是有效的 CFArray，存活到函数结束
     unsafe {
         for i in 0..CFArrayGetCount(list) {
@@ -203,24 +197,56 @@ fn menu_bar_height() -> f64 {
             if dict.is_null() || !cf::is_dictionary(dict) {
                 continue;
             }
-            let (Some(layer), Some(owner)) = (
-                cf::dict_get(dict, kCGWindowLayer).and_then(|v| cf::number_to_i64(v)),
-                cf::dict_get(dict, kCGWindowOwnerPID).and_then(|v| cf::number_to_i64(v)),
-            ) else {
+            let Some(owner) =
+                cf::dict_get(dict, kCGWindowOwnerPID).and_then(|v| cf::number_to_i64(v))
+            else {
                 continue;
             };
-            if layer != MAIN_MENU_LAYER || owner != dock_pid as i64 {
+            if owner != dock_pid as i64 {
                 continue;
             }
             if let Some(v) = cf::dict_get(dict, kCGWindowBounds) {
                 let mut rect = CGRect::default();
-                if CGRectMakeWithDictionaryRepresentation(v, &mut rect) {
-                    return rect.size.height;
+                if CGRectMakeWithDictionaryRepresentation(v, &mut rect)
+                    && rect.size.width > 0.0
+                    && rect.size.height > 0.0
+                {
+                    out.push(rect);
                 }
             }
         }
     }
-    0.0
+    out
+}
+
+/// 一块屏的可视区：按 Dock 进程贴在屏上/下缘的横条窗口（菜单栏、程序坞、
+/// 状态项）从上、下缘内收。副屏带不带菜单栏、坞在哪块屏，都由实测决定。
+/// 只认横向有交叠、高度不过屏一半的横条——Dock 的全屏垫底窗会被这条规则
+/// 滤掉。上下条把屏抠没了时按异常兜底还原整屏。
+fn visible_frame(display: CGRect, strips: &[CGRect]) -> CGRect {
+    let mut top = display.origin.y;
+    let bottom_edge = display.origin.y + display.size.height;
+    let mut bottom = bottom_edge;
+    for s in strips {
+        if s.size.height <= 0.0 || s.size.height >= display.size.height / 2.0 {
+            continue;
+        }
+        let overlaps_x = s.origin.x < display.origin.x + display.size.width
+            && s.origin.x + s.size.width > display.origin.x;
+        if !overlaps_x {
+            continue;
+        }
+        // 贴上缘：占掉顶部一条；贴下缘：占掉底部一条
+        if (s.origin.y - display.origin.y).abs() <= EDGE_TOLERANCE {
+            top = top.max(s.origin.y + s.size.height);
+        } else if ((s.origin.y + s.size.height) - bottom_edge).abs() <= EDGE_TOLERANCE {
+            bottom = bottom.min(s.origin.y);
+        }
+    }
+    if bottom - top <= 0.0 {
+        return display;
+    }
+    CGRect::new(display.origin.x, top, display.size.width, bottom - top)
 }
 
 /// 窗口中心落在哪块屏幕上；中心跨屏（罕见）时退回看左上角。
@@ -260,15 +286,6 @@ fn neighbor(screens: &[ScreenRects], current: usize, direction: Direction) -> Op
         }
     }
     best.map(|(i, _)| i)
-}
-
-/// 落点：窗口在目标屏可视区内居中；比屏幕大只缩不放，保证完整可见。
-fn landing_frame(window: CGRect, visible: CGRect) -> CGRect {
-    let width = window.size.width.min(visible.size.width);
-    let height = window.size.height.min(visible.size.height);
-    let x = visible.origin.x + ((visible.size.width - width) / 2.0).max(0.0);
-    let y = visible.origin.y + ((visible.size.height - height) / 2.0).max(0.0);
-    CGRect::new(x, y, width, height)
 }
 
 // ---------------------------------------------------------------- AX 小工具
@@ -449,32 +466,47 @@ mod tests {
     }
 
     #[test]
-    fn landing_centers_and_clamps_into_visible_area() {
-        // 常规：窗口比屏幕小，居中（可视区 y 从 25 起：扣掉了菜单栏）
-        let win = CGRect::new(0.0, 0.0, 800.0, 600.0);
-        let visible = CGRect::new(0.0, 25.0, 1512.0, 957.0);
+    fn visible_frame_shrinks_by_dock_edge_strips() {
+        let display = CGRect::new(0.0, 0.0, 1512.0, 982.0);
+        // 菜单栏贴顶 + 程序坞贴底（坞不必占满全宽）
+        let strips = vec![
+            CGRect::new(0.0, 0.0, 1512.0, 25.0),
+            CGRect::new(616.0, 932.0, 280.0, 50.0),
+        ];
         assert_eq!(
-            landing_frame(win, visible),
-            CGRect::new(356.0, 203.5, 800.0, 600.0)
+            visible_frame(display, &strips),
+            CGRect::new(0.0, 25.0, 1512.0, 907.0)
         );
-        // 窗口比屏幕宽：只缩不放，贴住左边界
-        let win = CGRect::new(0.0, 0.0, 2040.0, 600.0);
-        let visible = CGRect::new(0.0, 25.0, 1512.0, 957.0);
+        // 没有贴边条：整屏可用
+        assert_eq!(visible_frame(display, &[]), display);
+        // 比屏高一半还大的窗口（Dock 的垫底窗）不算避让对象
+        let backdrop = vec![CGRect::new(0.0, 0.0, 1512.0, 900.0)];
+        assert_eq!(visible_frame(display, &backdrop), display);
+        // 横向不相交的条不算
+        let aside = vec![CGRect::new(2000.0, 0.0, 100.0, 25.0)];
+        assert_eq!(visible_frame(display, &aside), display);
+        // 副屏（x 从 1512 起）自带菜单栏时同样内收
+        let second = CGRect::new(1512.0, 0.0, 2040.0, 1080.0);
+        let second_bar = vec![CGRect::new(1512.0, 0.0, 2040.0, 25.0)];
         assert_eq!(
-            landing_frame(win, visible),
-            CGRect::new(0.0, 203.5, 1512.0, 600.0)
+            visible_frame(second, &second_bar),
+            CGRect::new(1512.0, 25.0, 2040.0, 1055.0)
         );
-        // 目标屏坐标不从 0 开始（副屏在右边）
-        let win = CGRect::new(100.0, 0.0, 800.0, 600.0);
-        let visible = CGRect::new(1512.0, 25.0, 2040.0, 1055.0);
+        // 上下条把屏压得只剩很窄一条：照实返回（「高度不过屏一半」的过滤
+        // 保证了正常数据抠不出 ≤0，visible_frame 里的还原分支只是防御）
+        let display = CGRect::new(0.0, 0.0, 1512.0, 1000.0);
+        let squeezing = vec![
+            CGRect::new(0.0, 0.0, 1512.0, 490.0),
+            CGRect::new(0.0, 510.0, 1512.0, 490.0),
+        ];
         assert_eq!(
-            landing_frame(win, visible),
-            CGRect::new(2132.0, 252.5, 800.0, 600.0)
+            visible_frame(display, &squeezing),
+            CGRect::new(0.0, 490.0, 1512.0, 20.0)
         );
     }
 
-    /// 真机端到端：打印屏幕布局与菜单栏高度，把前台窗口移到右侧屏幕再移回来。
-    /// 窗口会有一次真实挪动。
+    /// 真机端到端：打印屏幕布局与 Dock 贴边窗口，把前台窗口移到右侧屏幕
+    /// （铺满）再移回来。窗口会有一次真实挪动。
     ///   LATERKEY_TEST_E2E=1 cargo test -p laterkey-platform-mac move_front_window_real -- --ignored --nocapture
     #[test]
     #[ignore = "真机：需要辅助功能权限与至少两块屏幕，需 LATERKEY_TEST_E2E=1"]
@@ -485,9 +517,9 @@ mod tests {
         }
         assert!(super::super::access::ax_trusted(), "需要辅助功能权限");
         eprintln!(
-            "屏幕布局：{:?}\n菜单栏高度：{}",
+            "屏幕布局：{:?}\nDock 贴边窗口：{:?}",
             screens_in_ax_coords(),
-            menu_bar_height()
+            dock_window_rects()
         );
         let right = move_front_window(Direction::Right);
         eprintln!("移到右屏：{right:?}");

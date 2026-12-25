@@ -426,7 +426,7 @@ fn now_ms() -> u64 {
 /// 的应用最多拖住 worker 一轮，与 Dock 最小化同口径。
 fn move_window_across_displays(direction: super::display::Direction) {
     match super::display::move_front_window(direction) {
-        Ok(super::display::Outcome::Moved) => info("已把前台窗口移到相邻屏幕"),
+        Ok(super::display::Outcome::Moved) => info("已把前台窗口移到相邻屏幕并铺满"),
         Ok(super::display::Outcome::NoTarget) => info("这一侧没有相邻屏幕，窗口原地不动"),
         Err(e) => info(&format!("跨屏移窗失败：{e}")),
     }
