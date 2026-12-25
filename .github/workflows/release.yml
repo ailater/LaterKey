@@ -3,6 +3,13 @@
 # 签名（与 LaterScreen 同思路）：secrets 里放自签名证书的 key/cert（base64），
 # 导入临时 keychain 后用 LATERKEY_SIGN_IDENTITY=LaterKey 签 .app——TCC 绑定证书
 # 身份，用户跨版本升级不用重新授权辅助功能。未配置 secret 时退回 ad-hoc。
+#
+# 发版口径（2026-12-25 起，同 LaterScreen）：推 tag 后一切交给本流水线——
+# 构建产物、SHA256SUMS、GitHub Release、正文（= docs/release-notes/<tag>.md
+# 原样）。发布说明**不写 dmg SHA256 行**（校验和只在 SHA256SUMS 资产里），
+# 这样正文无需随产物回填；不做本机打包、不手动建 Release。
+# cask 由 tap 的 auto-bump 从 Release 资产读 digest 跟版（本仓库的
+# bump-cask job 因 AILATER_TAP_TOKEN 未配置始终跳过，可配 token 启用）。
 name: Release
 
 on:
