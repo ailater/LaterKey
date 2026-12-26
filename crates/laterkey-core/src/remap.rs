@@ -95,10 +95,14 @@ pub enum Action {
     TaskManager,
     /// 显示桌面（物理 Win+D，对应 Windows 习惯）
     ShowDesktop,
-    /// 把前台窗口移到左侧相邻屏幕并铺满（物理 Win+Alt+←）
+    /// 把前台窗口移到左侧相邻屏幕，保持窗口大小（物理 Win+←）
     WindowToLeftDisplay,
-    /// 把前台窗口移到右侧相邻屏幕并铺满（物理 Win+Alt+→）
+    /// 把前台窗口移到右侧相邻屏幕，保持窗口大小（物理 Win+→）
     WindowToRightDisplay,
+    /// 移到左侧相邻屏幕并铺满目标屏（物理 Win+Alt+←）
+    WindowToLeftDisplayFill,
+    /// 移到右侧相邻屏幕并铺满目标屏（物理 Win+Alt+→）
+    WindowToRightDisplayFill,
     /// 系统截图（物理 Ctrl+Alt+A，对应 QQ 截图习惯）
     Screenshot,
     /// 全局快捷键唤出设置面板
@@ -175,8 +179,8 @@ pub struct Rules {
     pub win_key_clipboard: bool,
     /// Win(⌘) + D 显示桌面
     pub win_key_show_desktop: bool,
-    /// Win(⌘) + Alt(⌥) + ←/→ 把前台窗口移到相邻屏幕并铺满（裸 Win+←/→ 不拦截，
-    /// 仍是 ⌃←/⌃→ 切换空间）
+    /// Win(⌘) + ←/→ 移窗到相邻屏幕（保持窗口大小）；Win(⌘) + Alt(⌥) + ←/→
+    /// 移窗并铺满目标屏。关掉后 Win+←/→ 恢复 ⌃←/⌃→ 切换空间
     pub win_key_move_display: bool,
     /// 任务管理器：物理 Ctrl+Alt+Del(退格) 或物理 Ctrl+Esc 呼出强制退出
     pub task_manager: bool,
@@ -435,6 +439,8 @@ impl Remapper {
                 V if self.rules.win_key_clipboard => Some(Action::ClipboardHistory),
                 L if self.rules.win_key_lock => Some(Action::LockScreen),
                 D if self.rules.win_key_show_desktop => Some(Action::ShowDesktop),
+                LEFT if self.rules.win_key_move_display => Some(Action::WindowToLeftDisplay),
+                RIGHT if self.rules.win_key_move_display => Some(Action::WindowToRightDisplay),
                 _ => None,
             };
             if let Some(action) = action {
@@ -461,13 +467,17 @@ impl Remapper {
                     return Decision::Action(action);
                 }
             }
-            // 物理 Win+Alt+←/→ 跨屏移窗并铺满。精确匹配 ⌘⌥：裸 Win+←/→ 不拦截，
-            // 仍走改写链路（→ ⌃←/⌃→ 切换空间，v0.5.0 前的职责还回去）；macOS
-            // 侧这套组合就是 ⌃⌥+方向，不占任何系统默认快捷键。
+            // 物理 Win+Alt+←/→ 跨屏移窗并铺满。精确匹配 ⌘⌥：多按 Shift 等不触发；
+            // macOS 侧这套组合就是 ⌃⌥+方向，不占任何系统默认快捷键。关掉开关后
+            // 走改写链路（→ ⌃⌥+方向）。
             if mods == COMMAND | ALTERNATE {
                 let action = match ev.keycode {
-                    LEFT if self.rules.win_key_move_display => Some(Action::WindowToLeftDisplay),
-                    RIGHT if self.rules.win_key_move_display => Some(Action::WindowToRightDisplay),
+                    LEFT if self.rules.win_key_move_display => {
+                        Some(Action::WindowToLeftDisplayFill)
+                    }
+                    RIGHT if self.rules.win_key_move_display => {
+                        Some(Action::WindowToRightDisplayFill)
+                    }
                     _ => None,
                 };
                 if let Some(action) = action {
@@ -1413,13 +1423,13 @@ mod tests {
     }
 
     #[test]
-    fn win_alt_arrows_move_window_across_displays() {
+    fn win_alt_arrows_move_and_fill_across_displays() {
         let mut r = Remapper::new(Rules::default());
         let env = plain();
         let mods = CMD_L | ALT_DOWN;
         assert_eq!(
             r.on_input(Input::key_down(LEFT, mods), &env),
-            Decision::Action(Action::WindowToLeftDisplay)
+            Decision::Action(Action::WindowToLeftDisplayFill)
         );
         // 按住不放的重复事件只吞，不再触发
         assert_eq!(
@@ -1432,7 +1442,7 @@ mod tests {
         );
         assert_eq!(
             r.on_input(Input::key_down(keys::RIGHT, mods), &env),
-            Decision::Action(Action::WindowToRightDisplay)
+            Decision::Action(Action::WindowToRightDisplayFill)
         );
         assert_eq!(
             r.on_input(Input::key_up(keys::RIGHT, mods), &env),
@@ -1441,23 +1451,41 @@ mod tests {
     }
 
     #[test]
-    fn bare_win_arrows_stay_space_switching_even_when_enabled() {
-        // 裸 Win+←/→ 不再被跨屏截走：照旧改写成 ⌃←/⌃→（切换空间，v0.5.0
-        // 前的职责还回去）。这是改键位后最重要的回归点。
+    fn bare_win_arrows_move_window_keeping_size() {
+        // 裸 Win+←/→：移到相邻屏幕、保持窗口大小（铺满留给 Win+Alt+方向）
         let mut r = Remapper::new(Rules::default());
+        let env = plain();
+        assert_eq!(
+            r.on_input(Input::key_down(LEFT, CMD_L), &env),
+            Decision::Action(Action::WindowToLeftDisplay)
+        );
+        assert_eq!(
+            r.on_input(Input::key_down(LEFT, CMD_L).repeated(), &env),
+            Decision::Consume
+        );
+        assert_eq!(
+            r.on_input(Input::key_up(LEFT, CMD_L), &env),
+            Decision::Consume
+        );
+        assert_eq!(
+            r.on_input(Input::key_down(keys::RIGHT, CMD_L), &env),
+            Decision::Action(Action::WindowToRightDisplay)
+        );
+    }
+
+    #[test]
+    fn win_arrows_can_be_disabled_and_fall_back_to_space_switch() {
+        // 关掉开关：裸 Win+← 恢复为 ⌃←（切换空间）
+        let mut r = Remapper::new(Rules {
+            win_key_move_display: false,
+            ..Default::default()
+        });
         let env = plain();
         r.on_input(Input::flags_changed(keys::COMMAND, CMD_L), &env);
         assert_eq!(
             r.on_input(Input::key_down(LEFT, CMD_L), &env),
             Decision::Rewrite {
                 keycode: LEFT,
-                flags: CTL_DOWN
-            }
-        );
-        assert_eq!(
-            r.on_input(Input::key_down(keys::RIGHT, CMD_L), &env),
-            Decision::Rewrite {
-                keycode: keys::RIGHT,
                 flags: CTL_DOWN
             }
         );

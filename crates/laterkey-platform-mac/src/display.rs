@@ -1,7 +1,8 @@
-//! 跨屏移窗（物理 Win+Alt+←/→，macOS 侧为 ⌃⌥+方向）：把前台应用的聚焦窗口
-//! 搬到左/右相邻屏幕，并
-//! 铺满目标屏的可视区（不是 macOS 原生全屏——那会进独立空间；铺满指填满
-//! 去掉菜单栏/程序坞后的区域）。
+//! 跨屏移窗（物理 Win+←/→ 与 Win+Alt+←/→）：把前台应用的聚焦窗口搬到左/右
+//! 相邻屏幕。两种落法：
+//! - **保持大小**（裸 Win+方向）：窗口原尺寸在目标屏可视区内居中，比屏幕大只缩不放；
+//! - **铺满**（Win+Alt+方向，macOS 侧 ⌃⌥+方向）：填满目标屏的可视区（不是
+//!   macOS 原生全屏——那会进独立空间；铺满指填满去掉菜单栏/程序坞后的区域）。
 //!
 //! 只挪聚焦窗口，不动应用的其他窗口（同 Windows 跨屏移动窗口的口径）。
 //! 屏幕枚举走 CoreGraphics（CGGetActiveDisplayList + CGDisplayBounds）：
@@ -36,10 +37,10 @@ pub enum Direction {
 }
 
 /// 一次移动的结果。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
-    /// 窗口已挪动
-    Moved,
+    /// 窗口已挪动，`frame` 为落点（含最终大小，诊断用）
+    Moved { frame: CGRect },
     /// 没有相邻屏幕可去（已在最边上，或只有一块屏幕）
     NoTarget,
 }
@@ -58,11 +59,23 @@ impl ScreenRects {
     }
 }
 
-/// 把前台应用的聚焦窗口移到左/右相邻屏幕。跑在 worker 线程，不在拦截回调里。
-pub fn move_front_window(direction: Direction) -> Result<Outcome, String> {
+/// 把前台应用的聚焦窗口移到左/右相邻屏幕。`fill` = 铺满目标屏可视区；
+/// 否则保持窗口大小、在可视区内居中。跑在 worker 线程，不在拦截回调里。
+/// 前台是**本进程**时走 [`move_front_window_of_pid`]（GUI 主线程转交）。
+pub fn move_front_window(direction: Direction, fill: bool) -> Result<Outcome, String> {
     let Some(pid) = focus::frontmost_pid() else {
         return Err("没有前台应用".into());
     };
+    move_front_window_of_pid(pid, direction, fill)
+}
+
+/// 移动指定应用（通常是本进程自己，经 GUI 主线程调用）的聚焦窗口。
+/// 注意：目标是自家窗口时必须在主线程调用，否则窗口事务断言触发 SIGTRAP。
+pub fn move_front_window_of_pid(
+    pid: i32,
+    direction: Direction,
+    fill: bool,
+) -> Result<Outcome, String> {
     // SAFETY: 只是创建 AX 元素句柄
     let app = unsafe { Cf::owned(AXUIElementCreateApplication(pid)) };
     if app.is_null() {
@@ -100,24 +113,33 @@ pub fn move_front_window(direction: Direction) -> Result<Outcome, String> {
     let Some(target) = neighbor(&screens, from, direction) else {
         return Ok(Outcome::NoTarget);
     };
-    // 铺满目标屏可视区（可视区已按菜单栏/程序坞内收）
-    let landing = screens[target].visible;
+    // 铺满模式直接取目标屏可视区（已按菜单栏/程序坞内收）；保持大小模式
+    // 在可视区内居中，比屏幕大只缩不放
+    let landing = if fill {
+        screens[target].visible
+    } else {
+        landing_frame(current, screens[target].visible)
+    };
 
-    // 先改大小再挪位置：不会有一瞬间超出屏幕
+    // 先挪位置再改大小。跨分辨率时方向很重要：从小屏挪到大屏若先放大，系统
+    // 会把窗口夹在**当前所在屏**的可视范围内（NSWindow constrainFrameRect），
+    // 长不到目标屏的尺寸——先挪过去再长大就没有这个夹取；反方向（大→小）先
+    // 挪会瞬间溢出目标屏边缘，随后立刻被改小，无感。
+    // SAFETY: win 是有效的 AXUIElement
+    let err = unsafe { ax_set_point(win, c"AXPosition", landing.origin) };
+    if err != 0 {
+        // 全屏/台前调度等状态下系统拒绝改位置
+        return Err(format!("设置窗口位置失败（AX 错误码 {err}）"));
+    }
     if landing.size != current.size {
         // SAFETY: win 是有效的 AXUIElement
         let err = unsafe { ax_set_size(win, landing.size) };
         if err != 0 {
-            return Err(format!("设置窗口大小失败（AX 错误码 {err}）"));
+            // 位置已到位，只是大小没改成；日志说清楚，不回滚位置
+            return Err(format!("已挪到目标屏但设置大小失败（AX 错误码 {err}）"));
         }
     }
-    // SAFETY: win 是有效的 AXUIElement
-    let err = unsafe { ax_set_point(win, c"AXPosition", landing.origin) };
-    if err != 0 {
-        // 全屏/台前调度等状态下系统拒绝改位置；大小已改不回滚，下次移动会校正
-        return Err(format!("设置窗口位置失败（AX 错误码 {err}）"));
-    }
-    Ok(Outcome::Moved)
+    Ok(Outcome::Moved { frame: landing })
 }
 
 /// 前台应用的聚焦窗口：AXFocusedWindow → AXMainWindow → 第一个窗口。
@@ -287,6 +309,15 @@ fn neighbor(screens: &[ScreenRects], current: usize, direction: Direction) -> Op
         }
     }
     best.map(|(i, _)| i)
+}
+
+/// 保持大小模式的落点：窗口在目标屏可视区内居中；比屏幕大只缩不放，保证完整可见。
+fn landing_frame(window: CGRect, visible: CGRect) -> CGRect {
+    let width = window.size.width.min(visible.size.width);
+    let height = window.size.height.min(visible.size.height);
+    let x = visible.origin.x + ((visible.size.width - width) / 2.0).max(0.0);
+    let y = visible.origin.y + ((visible.size.height - height) / 2.0).max(0.0);
+    CGRect::new(x, y, width, height)
 }
 
 // ---------------------------------------------------------------- AX 小工具
@@ -506,8 +537,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn landing_keeps_size_and_centers_into_visible_area() {
+        // 常规：窗口比屏幕小，居中（可视区 y 从 25 起：扣掉了菜单栏）
+        let win = CGRect::new(0.0, 0.0, 800.0, 600.0);
+        let visible = CGRect::new(0.0, 25.0, 1512.0, 957.0);
+        assert_eq!(
+            landing_frame(win, visible),
+            CGRect::new(356.0, 203.5, 800.0, 600.0)
+        );
+        // 窗口比屏幕宽：只缩不放，贴住左边界
+        let win = CGRect::new(0.0, 0.0, 2040.0, 600.0);
+        assert_eq!(
+            landing_frame(win, visible),
+            CGRect::new(0.0, 203.5, 1512.0, 600.0)
+        );
+        // 目标屏坐标不从 0 开始（副屏在右边）
+        let win = CGRect::new(100.0, 0.0, 800.0, 600.0);
+        let visible = CGRect::new(1512.0, 25.0, 2040.0, 1055.0);
+        assert_eq!(
+            landing_frame(win, visible),
+            CGRect::new(2132.0, 252.5, 800.0, 600.0)
+        );
+    }
+
     /// 真机端到端：打印屏幕布局与 Dock 贴边窗口，把前台窗口移到右侧屏幕
-    /// （铺满）再移回来。窗口会有一次真实挪动。
+    /// （保持大小）再以铺满模式移回来。窗口会有一次真实挪动。
     ///   LATERKEY_TEST_E2E=1 cargo test -p laterkey-platform-mac move_front_window_real -- --ignored --nocapture
     #[test]
     #[ignore = "真机：需要辅助功能权限与至少两块屏幕，需 LATERKEY_TEST_E2E=1"]
@@ -522,12 +577,18 @@ mod tests {
             screens_in_ax_coords(),
             dock_window_rects()
         );
-        let right = move_front_window(Direction::Right);
-        eprintln!("移到右屏：{right:?}");
+        let right = move_front_window(Direction::Right, false);
+        eprintln!("移到右屏（保持大小）：{right:?}");
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let back = move_front_window(Direction::Left);
-        eprintln!("移回左屏：{back:?}");
-        assert!(matches!(right, Ok(Outcome::Moved) | Ok(Outcome::NoTarget)));
-        assert!(matches!(back, Ok(Outcome::Moved) | Ok(Outcome::NoTarget)));
+        let back = move_front_window(Direction::Left, true);
+        eprintln!("移回左屏（铺满）：{back:?}");
+        assert!(matches!(
+            right,
+            Ok(Outcome::Moved { .. }) | Ok(Outcome::NoTarget)
+        ));
+        assert!(matches!(
+            back,
+            Ok(Outcome::Moved { .. }) | Ok(Outcome::NoTarget)
+        ));
     }
 }

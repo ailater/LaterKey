@@ -422,11 +422,28 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 物理 Win+Alt+←/→：把前台窗口移到相邻屏幕并铺满。AX 调用带 1 秒消息超时，卡住
-/// 的应用最多拖住 worker 一轮，与 Dock 最小化同口径。
-fn move_window_across_displays(direction: super::display::Direction) {
-    match super::display::move_front_window(direction) {
-        Ok(super::display::Outcome::Moved) => info("已把前台窗口移到相邻屏幕并铺满"),
+/// 物理 Win+←/→（保持大小）与 Win+Alt+←/→（铺满）：把前台窗口移到相邻屏幕。
+/// AX 调用带 1 秒消息超时，卡住的应用最多拖住 worker 一轮，与 Dock 最小化同口径。
+/// 前台是**本进程**时不能在这里直接调——对自家窗口的 AX 改位置走进程内路径，
+/// 窗口事务断言主线程（真机 SIGTRAP 过），转交 GUI 主线程执行。
+fn move_window_across_displays(shared: &Shared, direction: super::display::Direction, fill: bool) {
+    let own = std::process::id() as i32;
+    if focus::frontmost_pid() == Some(own) {
+        let left = direction == super::display::Direction::Left;
+        *shared.self_move.lock().unwrap_or_else(|p| p.into_inner()) = Some((left, fill));
+        info("前台是 LaterKey 自己，移窗任务转交主线程执行");
+        return;
+    }
+    let how = if fill {
+        "并铺满"
+    } else {
+        "（保持大小）"
+    };
+    match super::display::move_front_window(direction, fill) {
+        Ok(super::display::Outcome::Moved { frame }) => info(&format!(
+            "已把前台窗口移到相邻屏幕{how}（落点 {:.0},{:.0}，{:.0}×{:.0}）",
+            frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
+        )),
         Ok(super::display::Outcome::NoTarget) => info("这一侧没有相邻屏幕，窗口原地不动"),
         Err(e) => info(&format!("跨屏移窗失败：{e}")),
     }
@@ -479,10 +496,16 @@ fn handle(shared: &Shared, job: Job) {
             info("已提交显示桌面（Win+D）");
         }
         Job::Action(laterkey_core::Action::WindowToLeftDisplay) => {
-            move_window_across_displays(super::display::Direction::Left);
+            move_window_across_displays(shared, super::display::Direction::Left, false);
         }
         Job::Action(laterkey_core::Action::WindowToRightDisplay) => {
-            move_window_across_displays(super::display::Direction::Right);
+            move_window_across_displays(shared, super::display::Direction::Right, false);
+        }
+        Job::Action(laterkey_core::Action::WindowToLeftDisplayFill) => {
+            move_window_across_displays(shared, super::display::Direction::Left, true);
+        }
+        Job::Action(laterkey_core::Action::WindowToRightDisplayFill) => {
+            move_window_across_displays(shared, super::display::Direction::Right, true);
         }
         Job::Action(laterkey_core::Action::Screenshot) => {
             // 物理 Ctrl+Alt+A 调起系统选区截图（Windows 的 QQ 截图习惯，对应

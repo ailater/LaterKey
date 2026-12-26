@@ -251,6 +251,28 @@ impl eframe::App for TrayApp {
             }
         }
 
+        // 移动自家窗口的任务（worker 转交，见 Shared::self_move 注释）：AX 改
+        // 自家窗口必须在主线程执行，这里就是主线程
+        let self_move = self
+            .shared
+            .self_move
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some((left, fill)) = self_move {
+            let direction = if left {
+                laterkey_platform_mac::Direction::Left
+            } else {
+                laterkey_platform_mac::Direction::Right
+            };
+            let out = laterkey_platform_mac::move_front_window_of_pid(
+                std::process::id() as i32,
+                direction,
+                fill,
+            );
+            eprintln!("[laterkey] 主线程移自家窗口：{out:?}");
+        }
+
         // 收菜单事件
         while let Ok(ev) = self.menu_rx.try_recv() {
             if let Some(action) = statusbar::translate(&ev, &self.toggles) {

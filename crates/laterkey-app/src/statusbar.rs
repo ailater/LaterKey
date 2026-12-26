@@ -25,7 +25,7 @@ const ITEMS: &[(&str, &str)] = &[
     ("win_key_lock", "Win+L 锁屏"),
     ("win_key_clipboard", "Win+V 剪贴板历史"),
     ("win_key_show_desktop", "Win+D 显示桌面"),
-    ("win_key_move_display", "Win+Alt+←/→ 移窗铺满相邻屏"),
+    ("win_key_move_display", "Win+←/→ 移窗 · Win+Alt+←/→ 铺满"),
     ("task_manager", "Ctrl+Alt+Del 任务管理器"),
     ("screenshot", "Ctrl+Alt+A 截图"),
     ("settings_hotkey", "Ctrl+Alt+K 打开设置"),

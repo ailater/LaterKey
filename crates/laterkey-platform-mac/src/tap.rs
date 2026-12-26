@@ -11,7 +11,7 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -128,6 +128,10 @@ pub struct Shared {
     pub cheatsheet_visible: AtomicBool,
     /// 速览浮窗可见期间 tap 认领了 Esc（tap 写，GUI 轮询到就关窗并清零）。
     pub cheatsheet_close_req: AtomicBool,
+    /// 移动**自己**窗口的任务（worker 放入，GUI 主线程取出执行）：对自家窗口
+    /// 做 AX 改位置走进程内快速路径，窗口事务断言主线程，worker 线程直接调
+    /// 会 SIGTRAP（2026-12-26 真机踩过）。`(left, fill)`，None=无任务。
+    pub self_move: Mutex<Option<(bool, bool)>>,
     /// 速览数据快照：读取线程写，GUI 读。version 变了才有新数据
     cheatsheet: RwLock<Arc<CheatSheet>>,
     pub cheatsheet_version: AtomicU64,
@@ -160,6 +164,7 @@ impl Shared {
             cheatsheet_target_pid: AtomicI32::new(0),
             cheatsheet_visible: AtomicBool::new(false),
             cheatsheet_close_req: AtomicBool::new(false),
+            self_move: Mutex::new(None),
             cheatsheet: RwLock::new(Arc::new(CheatSheet::default())),
             cheatsheet_version: AtomicU64::new(0),
             jobs,

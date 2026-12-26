@@ -23,7 +23,7 @@ pub struct Toggles {
     pub shortcuts_peek: bool,
     /// 物理 Win+D 显示桌面
     pub win_key_show_desktop: bool,
-    /// 物理 Win+Alt+←/→ 把前台窗口移到相邻屏幕并铺满（裸 Win+←/→ 不受影响）
+    /// 物理 Win+←/→ 移窗到相邻屏幕（保持大小）；Win+Alt+←/→ 移窗并铺满
     pub win_key_move_display: bool,
     /// 物理 Ctrl+Alt+A 系统截图
     pub screenshot: bool,

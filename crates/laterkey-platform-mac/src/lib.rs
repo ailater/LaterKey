@@ -37,6 +37,8 @@ mod worker;
 #[cfg(target_os = "macos")]
 pub use access::*;
 #[cfg(target_os = "macos")]
+pub use display::{move_front_window_of_pid, Direction};
+#[cfg(target_os = "macos")]
 pub use dock::Tile;
 #[cfg(target_os = "macos")]
 pub use focus::{
