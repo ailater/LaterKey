@@ -422,7 +422,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 物理 Win+←/→：把前台窗口移到相邻屏幕。AX 调用带 1 秒消息超时，卡住
+/// 物理 Win+Alt+←/→：把前台窗口移到相邻屏幕并铺满。AX 调用带 1 秒消息超时，卡住
 /// 的应用最多拖住 worker 一轮，与 Dock 最小化同口径。
 fn move_window_across_displays(direction: super::display::Direction) {
     match super::display::move_front_window(direction) {
